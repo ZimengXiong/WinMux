@@ -129,7 +129,6 @@ final class WorkspaceMonitorPreferenceTest: XCTestCase {
         remote.seedMonitorIfNeeded(external)
         let window = TestWindow.new(id: 613, parent: remote.rootTilingContainer)
         XCTAssertTrue(builtIn.setActiveWorkspace(remote))
-        // Model a workspace temporarily visible on the laptop while retaining its external preference.
         remote.preferredMonitorPoint = external.rect.topLeftCorner
         let frozenWorld = snapshotCurrentFrozenWorld()
         XCTAssertTrue(builtIn.setActiveWorkspace(workspace("local", on: builtIn, windowId: 614)))
