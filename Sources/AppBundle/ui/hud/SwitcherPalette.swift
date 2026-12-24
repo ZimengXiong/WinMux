@@ -111,10 +111,12 @@ final class SwitcherPalettePanel: NSPanelHud {
         Task { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             try await runLightSession(.menuBarButton, token) {
-                guard let window = Window.get(byId: windowId), let liveFocus = window.toLiveFocusOrNil() else { return }
-                window.markAsMostRecentChild()
-                _ = setFocus(to: liveFocus)
-                window.nativeFocus()
+                guard let window = Window.get(byId: windowId) else { return }
+                if let liveFocus = window.toLiveFocusOrNil() {
+                    window.markAsMostRecentChild()
+                    _ = setFocus(to: liveFocus)
+                }
+                window.revealAndNativeFocus()
             }
         }
     }
@@ -158,17 +160,21 @@ private func appKitScreenMaxY() -> CGFloat {
 
 @MainActor
 private func buildSwitcherPaletteItems() async -> [SwitcherPaletteItem] {
-    let focusedWindowId = focus.windowOrNil?.windowId
+    let focusedWindowId = nativeFocusTarget?.windowId
     let focusedWorkspace = focus.workspace
     let workspaces = [focusedWorkspace] + Workspace.all.filter { $0 != focusedWorkspace }
     let windows = workspaces.flatMap { workspace in
         workspace.allLeafWindowsRecursive.filter(\.isBound).map { (window: $0, workspaceName: workspace.name) }
     }
-    let indexedWindows = switcherPaletteWindowOrder(
-        windows.map { $0.window.windowId },
-        recency: windowFocusRecency,
-        focusedWindowId: focusedWindowId,
-    ).map { windows[$0] }
+    let minimizedWindows = macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self)
+        .map { (window: $0, workspaceName: "minimized") }
+    let indexedWindows = [windows, minimizedWindows].flatMap { group in
+        switcherPaletteWindowOrder(
+            group.map { $0.window.windowId },
+            recency: windowFocusRecency,
+            focusedWindowId: focusedWindowId,
+        ).map { group[$0] }
+    }
     var items = [SwitcherPaletteItem?](repeating: nil, count: indexedWindows.count)
     await withTaskGroup(of: (Int, SwitcherPaletteItem).self) { group in
         for (index, entry) in indexedWindows.enumerated() {

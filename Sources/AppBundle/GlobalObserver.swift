@@ -132,7 +132,7 @@ enum GlobalObserver {
                     case clickedMonitor.visibleRect.contains(mouseLocation) && clickedMonitor.activeWorkspace != focus.workspace:
                         _ = try await runLightSession(.globalObserverLeftMouseUp, token) {
                             let clickedMonitor = mouseLocation.monitorApproximation
-                            return clickedMonitor.visibleRect.contains(mouseLocation) && clickedMonitor.activeWorkspace.focusWorkspace()
+                            return clickedMonitor.visibleRect.contains(mouseLocation) && clickedMonitor.activeWorkspace.focusWorkspace(orFullscreenWindow: false)
                         }
                     // Detect close button clicks for unfocused windows. Yes, kAXUIElementDestroyedNotification is that unreliable
                     //  And trigger new window detection that could be delayed due to mouseDown event

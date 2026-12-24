@@ -548,7 +548,7 @@ func focusWindowFromSidebar(_ windowId: UInt32) {
             return
         }
         _ = setFocus(to: liveFocus)
-        window.nativeFocus()
+        window.revealAndNativeFocus()
     }
 }
 

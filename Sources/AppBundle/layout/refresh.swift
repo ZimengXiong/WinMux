@@ -63,6 +63,7 @@ private func shouldDropScheduledRefresh(_ newEvent: RefreshSessionEvent, activeE
 func shouldSyncFocusBackToMacOs(
     nativeFocused: Window?,
     frontmostActivationPolicy: NSApplication.ActivationPolicy?,
+    frontmostPid: pid_t? = nil,
 ) -> Bool {
     if nativeFocused?.participatesInWorkspaceFocus == false {
         return false
@@ -70,7 +71,10 @@ func shouldSyncFocusBackToMacOs(
     if nativeFocused == nil && frontmostActivationPolicy == .accessory {
         return false
     }
-    return true
+    if nativeFocused == nil, let frontmostPid, isStoredFocusNativeFullscreen(appPid: frontmostPid) {
+        return false
+    }
+    return !isUnminimizeRequested
 }
 
 @MainActor
@@ -176,11 +180,12 @@ func runRefreshSessionBlocking(
     try await $refreshSessionEvent.withValue(event) {
         try await $_isStartup.withValue(event.isStartup) {
             try await $_refreshSessionFocusSnapshot.withValue(focusSnapshot) {
-                let frontmostActivationPolicy: NSApplication.ActivationPolicy? = isUnitTest
-                    ? .regular
-                    : NSWorkspace.shared.frontmostApplication?.activationPolicy
+                let frontmostApp = isUnitTest ? nil : NSWorkspace.shared.frontmostApplication
+                let frontmostActivationPolicy = isUnitTest ? .regular : frontmostApp?.activationPolicy
+                let frontmostPid = isUnitTest ? appForTests?.pid : frontmostApp?.processIdentifier
                 let nativeFocused = try await getNativeFocusedWindow()
                 try checkCancellation()
+                let couldFocusNativeFocused = nativeFocused?.toLiveFocusOrNil() != nil
                 if let nativeFocused { try await debugWindowsIfRecording(nativeFocused) }
                 updateFocusCache(nativeFocused)
                 try checkCancellation()
@@ -206,6 +211,7 @@ func runRefreshSessionBlocking(
                         try await normalizeLayoutReason()
                     }
                     try checkCancellation()
+                    focusWindowThatBecameFocusable(nativeFocused: nativeFocused, couldFocusNativeFocused: couldFocusNativeFocused)
                     refreshModel()
                 }
                 // Must run after normalizeLayoutReason(): that is what moves a window that just
@@ -218,13 +224,14 @@ func runRefreshSessionBlocking(
                     if shouldSyncFocusBackToMacOs(
                         nativeFocused: nativeFocused,
                         frontmostActivationPolicy: frontmostActivationPolicy,
+                        frontmostPid: frontmostPid,
                     ) {
-                        let logicalFocused = focus.windowOrNil
+                        let logicalFocused = nativeFocusTarget
                         if logicalFocused?.windowId != nativeFocused?.windowId {
                             debugFocusLog(
                                 "runRefreshSessionBlocking syncFocus event=\(event) nativeFocused=\(nativeFocused?.windowId.description ?? "nil") logicalFocused=\(logicalFocused?.windowId.description ?? "nil")"
                             )
-                            logicalFocused?.nativeFocus()
+                            logicalFocused?.revealAndNativeFocus()
                         } else {
                             debugFocusLog(
                                 "runRefreshSessionBlocking skipSyncFocus event=\(event) nativeFocused=\(nativeFocused?.windowId.description ?? "nil") logicalFocused=\(logicalFocused?.windowId.description ?? "nil")"
@@ -276,20 +283,20 @@ func runLightSession<T>(
                 if let nativeFocused { try await debugWindowsIfRecording(nativeFocused) }
                 updateFocusCache(nativeFocused)
                 try checkCancellation()
-                let focusBefore = focus.windowOrNil
+                let focusBefore = nativeFocusTarget
 
                 refreshModel()
                 let result = try await body()
                 try checkCancellation()
                 refreshModel()
 
-                let focusAfter = focus.windowOrNil
+                let focusAfter = nativeFocusTarget
 
                 updateNativeFullscreenChromeSuppression()
                 try await layoutWorkspaces()
                 try checkCancellation()
-                if focusBefore != focusAfter && focus.windowOrNil == focusAfter {
-                    focusAfter?.nativeFocus() // syncFocusToMacOs
+                if focusBefore != focusAfter && nativeFocusTarget == focusAfter {
+                    focusAfter?.revealAndNativeFocus()
                 }
                 await updateWorkspaceSidebarModel()
                 SecureInputPanel.shared.refresh()

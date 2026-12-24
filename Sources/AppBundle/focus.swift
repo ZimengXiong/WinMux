@@ -75,7 +75,7 @@ func captureRefreshSessionFocusSnapshot() -> RefreshSessionFocusSnapshot {
         focus: _focus,
         prevFocus: _prevFocus,
         prevPrevFocus: _prevPrevFocus,
-        fallbackWhenFocusedWindowCloses: currentFocus.windowOrNil.map { currentFocus.workspace.toLiveFocus(excluding: $0).frozen },
+        fallbackWhenFocusedWindowCloses: nativeFocusTarget.map { currentFocus.workspace.toLiveFocus(excluding: $0).frozen },
     )
 }
 
@@ -117,6 +117,24 @@ func replaceWorkspaceNameInFocusState(oldName: String, newName: String) {
 /// WINMUX_WORKSPACE env before accessing the global focus.
 @MainActor var focus: LiveFocus { _focus.live }
 
+@MainActor private var storedNativeSpecialStateWindow: Window? {
+    guard let window = _focus.windowId.flatMap({ Window.get(byId: $0) }),
+          window.isInNativeSpecialState,
+          window.nodeWorkspace?.name == _focus.workspaceName
+    else { return nil }
+    return window
+}
+
+@MainActor var nativeFocusTarget: Window? {
+    storedNativeSpecialStateWindow?.takeIf { ownsNativeFocus($0) } ?? focus.windowOrNil
+}
+
+@MainActor
+func isStoredFocusNativeFullscreen(appPid: pid_t) -> Bool {
+    guard let window = storedNativeSpecialStateWindow else { return false }
+    return window.parent is MacosFullscreenWindowsContainer && window.app.pid == appPid
+}
+
 @MainActor
 func recoverHiddenFocus() {
     let current = focus
@@ -126,12 +144,13 @@ func recoverHiddenFocus() {
     }
     let monitor = current.workspace.workspaceMonitor
     if current.windowOrNil == nil || !monitor.setActiveWorkspace(current.workspace) {
-        _ = monitor.activeWorkspace.focusWorkspace()
+        _ = monitor.activeWorkspace.focusWorkspace(orFullscreenWindow: false)
     }
 }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
     if _focus == newFocus.frozen {
+        if let window = newFocus.windowOrNil, window.isInNativeSpecialState { requestNativeFocus(window) }
         return newFocus.workspace.isVisible || newFocus.workspace.workspaceMonitor.setActiveWorkspace(newFocus.workspace)
     }
     let oldFocus = focus
@@ -144,6 +163,7 @@ func recoverHiddenFocus() {
     }
 
     _focus = newFocus.frozen
+    requestNativeFocus(newFocus.windowOrNil?.takeIf(\.isInNativeSpecialState))
     newFocus.windowOrNil?.markAsMostRecentChild()
     return true
 }
@@ -158,14 +178,32 @@ extension Window {
         }
     }
 
+    @MainActor func revealAndNativeFocus() {
+        let isMinimized = parent is MacosMinimizedWindowsContainer
+        if isMinimized { requestNativeFocus(self) }
+        if let window = self as? MacWindow {
+            if isMinimized || parent is MacosHiddenAppsWindowsContainer, window.macApp.nsApp.isHidden {
+                window.macApp.nsApp.unhide()
+            }
+            if isMinimized { window.setNativeMinimized(false) }
+        }
+        nativeFocus()
+    }
+
     @MainActor func toLiveFocusOrNil() -> LiveFocus? { visualWorkspace.map { LiveFocus(windowOrNil: self, workspace: $0) } }
 }
 extension Workspace {
-    @MainActor func focusWorkspace() -> Bool {
+    @MainActor func focusWorkspace(orFullscreenWindow: Bool = true) -> Bool {
         if self != focus.workspace {
             WorkspaceSidebarPanel.suppressEdgeTrapForWorkspaceActivation()
         }
-        return setFocus(to: toLiveFocus())
+        let liveFocus = toLiveFocus()
+        if orFullscreenWindow, liveFocus.windowOrNil == nil,
+           let fullscreenWindow = existingMacOsNativeFullscreenWindowsContainer?.mostRecentWindowRecursive
+        {
+            return fullscreenWindow.focusWindow()
+        }
+        return setFocus(to: liveFocus)
     }
 
     func toLiveFocus() -> LiveFocus {

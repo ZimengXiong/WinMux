@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 func buildWorkspaceSidebarModelState() async -> WorkspaceSidebarModelState {
-    let currentFocus = focus
+    let currentFocus = LiveFocus(windowOrNil: nativeFocusTarget, workspace: focus.workspace)
     let availableMonitors = sortedMonitors
     let focusedMonitorScopeId = workspaceSidebarMonitorScopeId(for: currentFocus.workspace.workspaceMonitor)
     let monitorScopes = buildWorkspaceSidebarMonitorScopes(
