@@ -18,6 +18,7 @@ private func onWindowDetected(_ window: Window) async throws {
         appBundleId: window.app.rawAppBundleId,
         appName: window.app.name,
     ))
+    if isFileDialog(window.windowId) { return }
     for callback in config.onWindowDetected where try await callback.matches(window) {
         _ = try await callback.run.runCmdSeq(.defaultEnv.copy(\.windowId, window.windowId), .emptyStdin)
         if !callback.checkFurtherCallbacks {

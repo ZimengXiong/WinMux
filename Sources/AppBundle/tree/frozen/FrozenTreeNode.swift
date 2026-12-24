@@ -11,6 +11,7 @@ struct FrozenContainer: Codable, Sendable {
     let layout: Layout
     let orientation: Orientation
     let weight: CGFloat
+    let mruChildIndices: [Int]?
 
     @MainActor init(_ container: TilingContainer) {
         children = container.children.map {
@@ -28,6 +29,7 @@ struct FrozenContainer: Codable, Sendable {
         layout = container.layout
         orientation = container.orientation
         weight = getWeightOrNil(container) ?? 1
+        mruChildIndices = container.childrenByMostRecentUse.compactMap { container.children.firstIndex(of: $0) }
     }
 }
 

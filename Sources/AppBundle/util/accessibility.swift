@@ -2,22 +2,25 @@ import AppKit
 import Common
 import PrivateApi
 
+private let accessibilitySettingsUrl = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+
 @MainActor
-func checkAccessibilityPermissions() {
+func waitForAccessibilityPermissions() async throws {
     let options = [axTrustedCheckOptionPrompt: true]
-    if !AXIsProcessTrustedWithOptions(options as CFDictionary) {
-        resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
-        terminateApp()
+    if AXIsProcessTrustedWithOptions(options as CFDictionary) { return }
+    TrayMenuModel.shared.isEnabled = false
+    if let url = URL(string: accessibilitySettingsUrl) {
+        NSWorkspace.shared.open(url)
     }
+    while !AXIsProcessTrusted() {
+        try await Task.sleep(for: .seconds(1))
+    }
+    TrayMenuModel.shared.isEnabled = true
 }
 
 func requestScreenRecordingPermissionsIfNeeded() {
     guard !CGPreflightScreenCaptureAccess() else { return }
     _ = CGRequestScreenCaptureAccess()
-}
-
-private func resetAccessibility() {
-    _ = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", winMuxAppId])
 }
 
 protocol ReadableAttr: Sendable {
@@ -239,9 +242,9 @@ enum Ax {
     static let sizeAttr = WritableAttrImpl<CGSize>(
         key: kAXSizeAttribute,
         getter: {
+            guard let value = castToAxValue($0) else { return nil }
             var raw: CGSize = .zero
-            check(AXValueGetValue($0 as! AXValue, .cgSize, &raw))
-            return raw
+            return AXValueGetValue(value, .cgSize, &raw) ? raw : nil
         },
         setter: {
             var size = $0
@@ -251,9 +254,9 @@ enum Ax {
     static let topLeftCornerAttr = WritableAttrImpl<CGPoint>(
         key: kAXPositionAttribute,
         getter: {
+            guard let value = castToAxValue($0) else { return nil }
             var raw: CGPoint = .zero
-            AXValueGetValue($0 as! AXValue, .cgPoint, &raw)
-            return raw
+            return AXValueGetValue(value, .cgPoint, &raw) ? raw : nil
         },
         setter: {
             var size = $0
@@ -300,6 +303,37 @@ enum Ax {
 
 let kAXWinMuxSynthetic = "WinMux.synthetic"
 
+struct AxTimeoutError: Error {}
+
+enum ResOrTimeout<T> {
+    case res(T?)
+    case timeout
+
+    var valueOrNil: T? {
+        switch self {
+            case .res(let value): value
+            case .timeout: nil
+        }
+    }
+
+    func valueOrThrow() throws -> T? {
+        switch self {
+            case .res(let value): return value
+            case .timeout: throw AxTimeoutError()
+        }
+    }
+}
+
+extension AxUiElementMock {
+    func getUnlessTimeout<Attr: ReadableAttr>(_ attr: Attr) throws -> Attr.T? {
+        isUnitTest ? get(attr) : try cast.getOrTimeout(attr).valueOrThrow()
+    }
+}
+
+private func castToAxValue(_ raw: AnyObject) -> AXValue? {
+    CFGetTypeID(raw) == AXValueGetTypeID() ? (raw as! AXValue) : nil
+}
+
 private func castToAxUiElementMock(_ a: AnyObject) -> AxUiElementMock {
     if isUnitTest {
         if let str = a as? String, let commaIndex = str.firstIndex(of: ",") {
@@ -335,13 +369,17 @@ private func windowOrNil(_ any: Any?) -> WindowIdAndAxUiElementMock? {
 }
 
 extension AXUIElement: AxUiElementMock {
-    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? {
+    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? { getOrTimeout(attr).valueOrNil }
+
+    func getOrTimeout<Attr: ReadableAttr>(_ attr: Attr) -> ResOrTimeout<Attr.T> {
         let state = signposter.beginInterval(#function, "attr: \(attr.key) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var raw: AnyObject?
-        return AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) == .success
-            ? raw.flatMap(attr.getter)
-            : nil
+        return switch AXUIElementCopyAttributeValue(self, attr.key as CFString, &raw) {
+            case .success: .res(raw.flatMap(attr.getter))
+            case .cannotComplete: .timeout
+            default: .res(nil)
+        }
     }
 
     @discardableResult func set<Attr: WritableAttr>(_ attr: Attr, _ value: Attr.T) -> Bool {
@@ -356,7 +394,7 @@ extension AXUIElement: AxUiElementMock {
         let state = signposter.beginInterval(#function, "axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
         defer { signposter.endInterval(#function, state) }
         var cgWindowId = CGWindowID()
-        return _AXUIElementGetWindow(self, &cgWindowId) == .success ? cgWindowId : nil
+        return _AXUIElementGetWindow(self, &cgWindowId) == .success && cgWindowId != 0 ? cgWindowId : nil
     }
 
     /// Like containingWindowId, but surfaces the AXError so callers can distinguish "the window
@@ -367,7 +405,8 @@ extension AXUIElement: AxUiElementMock {
         defer { signposter.endInterval(#function, state) }
         var cgWindowId = CGWindowID()
         let error = _AXUIElementGetWindow(self, &cgWindowId)
-        return error == .success ? (cgWindowId, error) : (nil, error)
+        guard error == .success else { return (nil, error) }
+        return cgWindowId == 0 ? (nil, .invalidUIElement) : (cgWindowId, error)
     }
 }
 

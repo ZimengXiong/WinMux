@@ -64,7 +64,7 @@ struct FrozenWorkspace: Codable, Sendable {
 
 @MainActor func cacheClosedWindowIfNeeded() {
     let frozenWorld = snapshotCurrentFrozenWorld()
-    if frozenWorld.windowIds.isSubset(of: closedWindowsCache.windowIds) {
+    if frozenWorld.windowIds.isStrictSubset(of: closedWindowsCache.windowIds) {
         return // already cached
     }
     closedWindowsCache = frozenWorld
@@ -156,6 +156,11 @@ private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonL
         frozenContainer.layout,
         index: index,
     )
+    defer {
+        for index in (frozenContainer.mruChildIndices ?? []).reversed() {
+            container.children.getOrNil(atIndex: index)?.markAsMostRecentChild()
+        }
+    }
 
     for (index, child) in frozenContainer.children.enumerated() {
         switch child {
