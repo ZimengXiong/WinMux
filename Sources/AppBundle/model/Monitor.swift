@@ -110,11 +110,17 @@ var mainMonitor: Monitor {
         return monitor
     }
     if isUnitTest { return testMonitor }
+    guard Thread.isMainThread else { return computeMainMonitor() ?? testMonitor }
+    refreshMonitorCachesIfNeeded()
+    return mainMonitorCache ?? testMonitor
+}
+
+private func computeMainMonitor() -> LazyMonitor? {
     let screens = NSScreen.screens
     // Fallback: If main screen can't be found (e.g., during display reconfiguration),
     // return screens.first or testMonitor to avoid crash
     let screen = screens.withIndex.singleOrNil(where: \.value.isMainScreen) ?? screens.first.map { (0, $0) }
-    guard let screen else { return testMonitor }
+    guard let screen else { return nil }
     return LazyMonitor(monitorAppKitNsScreenScreensId: screen.index + 1, isMain: true, screen.value)
 }
 
@@ -122,9 +128,33 @@ var mainMonitor: Monitor {
 // `sortedMonitors` are hit on every focus change, layout pass, and pointer event. Cache the
 // result and invalidate when macOS reports a screen configuration change. Main-thread only:
 // NSScreen must be accessed from the main thread anyway, so off-main callers compute fresh.
+nonisolated(unsafe) private var mainMonitorCache: Monitor? = nil
 nonisolated(unsafe) private var monitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var sortedMonitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var monitorsCacheObserver: NSObjectProtocol? = nil
+nonisolated(unsafe) private var areMonitorCachesStale = true
+
+func invalidateMonitorCaches() {
+    areMonitorCachesStale = true
+}
+
+private func refreshMonitorCachesIfNeeded() {
+    if monitorsCacheObserver == nil {
+        monitorsCacheObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main,
+        ) { _ in
+            invalidateMonitorCaches()
+        }
+    }
+    guard areMonitorCachesStale, let main = computeMainMonitor() else { return }
+    areMonitorCachesStale = false
+    mainMonitorCache = main
+    _ = (main.rect, main.visibleRect)
+    monitorsCache = computeMonitors()
+    sortedMonitorsCache = nil
+}
 
 private func computeMonitors() -> [Monitor] {
     let screens = NSScreen.screens
@@ -140,23 +170,12 @@ var monitors: [Monitor] {
     }
     if isUnitTest { return [mainMonitor] }
     guard Thread.isMainThread else { return computeMonitors() }
-    if monitorsCacheObserver == nil {
-        monitorsCacheObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main,
-        ) { _ in
-            monitorsCache = nil
-            sortedMonitorsCache = nil
-        }
-    }
-    if let cached = monitorsCache { return cached }
-    let computed = computeMonitors()
-    monitorsCache = computed
-    return computed
+    refreshMonitorCachesIfNeeded()
+    return monitorsCache ?? [mainMonitor]
 }
 
 var sortedMonitors: [Monitor] {
+    let monitors = monitors
     if Thread.isMainThread, !isUnitTest, let cached = sortedMonitorsCache { return cached }
     let sorted = monitors.sorted {
         if $0.rect.minX != $1.rect.minX {
