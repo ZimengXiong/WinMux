@@ -158,6 +158,7 @@ struct WinMuxWorkspaceState {
     }
 
     mutating func setActiveWorkspace(_ workspace: Workspace, on viewportId: MonitorViewportId, rememberMonitor: Bool = false) -> Bool {
+        guard workspaceById[workspace.id] === workspace else { return false }
         ensureMonitorViewportExists(viewportId)
         ensureProjectExists(workspace.projectId)
 

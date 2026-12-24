@@ -8,7 +8,12 @@ extension Monitor {
             return existing
         }
         rearrangeWorkspacesOnMonitors()
-        return self.activeWorkspace
+        if let existing = winMuxWorkspaceState.visibleWorkspace(for: self) {
+            return existing
+        }
+        let nearestMonitor = rect.center.monitorApproximation
+        return winMuxWorkspaceState.visibleWorkspace(for: nearestMonitor)
+            ?? getOrCreateMonitorViewportFallbackWorkspace(for: nearestMonitor)
     }
 
     @MainActor
@@ -107,7 +112,9 @@ extension CGPoint {
         guard !winMuxWorkspaceState.isWorkspaceActive(workspace.id, outside: viewportId) else {
             return false
         }
-        _ = winMuxWorkspaceState.setActiveWorkspace(workspace, on: viewportId, rememberMonitor: rememberMonitor)
+        guard winMuxWorkspaceState.setActiveWorkspace(workspace, on: viewportId, rememberMonitor: rememberMonitor) else {
+            return false
+        }
         checkWorkspaceHierarchyInvariants()
         return true
     }
