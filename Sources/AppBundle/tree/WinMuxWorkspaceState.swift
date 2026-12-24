@@ -6,6 +6,15 @@ struct MonitorViewport {
     var activeWorkspaceId: WorkspaceId?
     var previousWorkspaceId: WorkspaceId?
     var lastActiveWorkspaceByProject: [WorkspaceProjectId: WorkspaceId] = [:]
+
+    func moved(to id: MonitorViewportId) -> MonitorViewport {
+        MonitorViewport(
+            id: id,
+            activeWorkspaceId: activeWorkspaceId,
+            previousWorkspaceId: previousWorkspaceId,
+            lastActiveWorkspaceByProject: lastActiveWorkspaceByProject,
+        )
+    }
 }
 
 @MainActor
@@ -30,6 +39,7 @@ struct WinMuxWorkspaceState {
         workspaceProjectDefaultId: WorkspaceProject(id: workspaceProjectDefaultId, name: "Default", order: 0),
     ]
     var monitorViewportsById: [MonitorViewportId: MonitorViewport] = [:]
+    var displayMemory = DisplayMemory()
 
     private var nextWorkspaceCounter = 1
     private var nextProjectCounter = 1
@@ -49,12 +59,14 @@ struct WinMuxWorkspaceState {
 
     mutating func resetDisplayAssignments() {
         monitorViewportsById = [:]
+        displayMemory = DisplayMemory()
     }
 
     mutating func resetWorkspaceRegistryForTests(defaultProjectName: String) {
         workspaceById = [:]
         workspaceIdByName = [:]
         monitorViewportsById = [:]
+        displayMemory = DisplayMemory()
         projectsById = [
             workspaceProjectDefaultId: WorkspaceProject(id: workspaceProjectDefaultId, name: defaultProjectName, order: 0),
         ]

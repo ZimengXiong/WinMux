@@ -8,6 +8,7 @@ private struct MonitorImpl {
     let rect: Rect
     let visibleRect: Rect
     let isMain: Bool
+    let displayUuid: String?
 }
 
 extension MonitorImpl: Monitor {
@@ -25,6 +26,11 @@ protocol Monitor: WinMuxAny {
     var width: CGFloat { get }
     var height: CGFloat { get }
     var isMain: Bool { get }
+    var displayUuid: String? { get }
+}
+
+extension Monitor {
+    var displayUuid: String? { nil }
 }
 
 final class LazyMonitor: Monitor {
@@ -34,6 +40,7 @@ final class LazyMonitor: Monitor {
     let width: CGFloat
     let height: CGFloat
     let isMain: Bool
+    let displayUuid: String?
     private var _rect: Rect?
     private var _visibleRect: Rect?
 
@@ -44,6 +51,7 @@ final class LazyMonitor: Monitor {
         self.height = screen.frame.height // Don't call rect because it would cause recursion during mainMonitor init
         self.screen = screen
         self.isMain = isMain
+        self.displayUuid = screen.displayUuid
     }
 
     var rect: Rect {
@@ -64,6 +72,11 @@ extension NSScreen {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID(truncating: $0) }
     }
 
+    fileprivate var displayUuid: String? {
+        guard let displayId, let uuid = CGDisplayCreateUUIDFromDisplayID(displayId)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
     fileprivate func toMonitor(monitorAppKitNsScreenScreensId: Int) -> Monitor {
         MonitorImpl(
             monitorAppKitNsScreenScreensId: monitorAppKitNsScreenScreensId,
@@ -71,6 +84,7 @@ extension NSScreen {
             rect: rect,
             visibleRect: visibleRect,
             isMain: isMainScreen,
+            displayUuid: displayUuid,
         )
     }
 
@@ -97,6 +111,7 @@ private let testMonitor = MonitorImpl(
     rect: testMonitorRect,
     visibleRect: testMonitorRect,
     isMain: true,
+    displayUuid: nil,
 )
 nonisolated(unsafe) private var monitorsOverrideForTests: [Monitor]? = nil
 

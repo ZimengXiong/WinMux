@@ -281,6 +281,7 @@ func workspaceIsAvailableForMonitor(_ workspace: Workspace, monitor: Monitor) ->
 
 @MainActor
 func repairInvalidVisibleWorkspaceAssignments() {
+    moveViewportsWithTheirDisplays()
     let displacedWorkspaces = clearInvalidVisibleWorkspaceAssignments()
     let liveViewportIds = Set(monitors.map(MonitorViewportId.init))
 
