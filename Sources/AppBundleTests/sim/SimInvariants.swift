@@ -132,7 +132,7 @@ extension Rect {
 
 let simCapabilities: Set<SimCapability> = {
     guard let requested = ProcessInfo.processInfo.environment["WINMUX_SIM_CAPABILITIES"] else {
-        return [.forcedRepair, .visibleFocus, .lightRequeue]
+        return Set(SimCapability.allCases)
     }
     return requested == "all"
         ? Set(SimCapability.allCases)
