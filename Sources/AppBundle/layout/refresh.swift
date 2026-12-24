@@ -7,14 +7,26 @@ private var activeRefreshTask: Task<(), any Error>? = nil
 private struct RefreshRequest {
     var event: RefreshSessionEvent
     var optimisticallyPreLayoutWorkspaces: Bool
+    var sourcePids: Set<pid_t>?
 
     func merging(_ new: RefreshRequest) -> RefreshRequest {
         RefreshRequest(
             event: mergeRefreshEvents(event, new.event),
             optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces || new.optimisticallyPreLayoutWorkspaces,
+            sourcePids: mergeSourcePids(sourcePids, new.sourcePids),
         )
     }
 }
+
+private func mergeSourcePids(_ old: Set<pid_t>?, _ new: Set<pid_t>?) -> Set<pid_t>? {
+    guard let old, let new else { return nil }
+    return old.union(new)
+}
+
+private let maxScopedWindowProbeAge: Duration = .seconds(10)
+
+@MainActor
+private var lastFullWindowProbe: ContinuousClock.Instant? = nil
 
 @MainActor
 private var activeScheduledRefresh: RefreshRequest? = nil
@@ -83,10 +95,12 @@ private func mergeRefreshEvents(_ old: RefreshSessionEvent, _ new: RefreshSessio
 func scheduleRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
+    sourcePid: pid_t? = nil,
 ) {
     scheduleRefresh(RefreshRequest(
         event: event,
         optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
+        sourcePids: sourcePid.map { [$0] },
     ))
 }
 
@@ -99,6 +113,8 @@ private func scheduleRefresh(_ request: RefreshRequest) {
     // own tiled window (session restore, Electron) right after we laid it out, leaving the window
     // off-layout until some unrelated event. Such events coalesce into the pending follow-up.
     if shouldDropScheduledRefresh(event, activeEvent: pendingRefreshRequest?.event) {
+        let pendingSourcePids = pendingRefreshRequest?.sourcePids
+        pendingRefreshRequest?.sourcePids = mergeSourcePids(pendingSourcePids, request.sourcePids)
         debugFocusLog("scheduleRefreshSession dropped event=\(event) active=\(activeScheduledRefresh?.event.description ?? "nil") pending=\(pendingRefreshRequest?.event.description ?? "nil")")
         return
     }
@@ -132,7 +148,11 @@ private func scheduleRefresh(_ request: RefreshRequest) {
             if let override {
                 try await override(event, request.optimisticallyPreLayoutWorkspaces)
             } else {
-                try await runRefreshSessionBlocking(event, optimisticallyPreLayoutWorkspaces: request.optimisticallyPreLayoutWorkspaces)
+                try await runRefreshSessionBlocking(
+                    event,
+                    optimisticallyPreLayoutWorkspaces: request.optimisticallyPreLayoutWorkspaces,
+                    sourcePids: request.sourcePids,
+                )
             }
         } catch is CancellationError {
             return
@@ -145,6 +165,7 @@ func runRefreshSessionBlocking(
     _ event: RefreshSessionEvent,
     layoutWorkspaces shouldLayoutWorkspaces: Bool = true,
     optimisticallyPreLayoutWorkspaces: Bool = false,
+    sourcePids: Set<pid_t>? = nil,
 ) async throws {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
@@ -171,7 +192,7 @@ func runRefreshSessionBlocking(
                     if let refreshOverrideForTests {
                         try await refreshOverrideForTests()
                     } else {
-                        try await refresh()
+                        try await refresh(probedPids: scopedWindowProbePids(event, sourcePids: sourcePids))
                     }
                     try checkCancellation()
                     gcMonitors()
@@ -285,7 +306,7 @@ func runLightSession<T>(
 @MainActor
 private func scheduleRefreshAfterLightSession(_ postRefreshEvent: RefreshSessionEvent?) {
     let postRefresh = postRefreshEvent.map {
-        RefreshRequest(event: $0, optimisticallyPreLayoutWorkspaces: false)
+        RefreshRequest(event: $0, optimisticallyPreLayoutWorkspaces: false, sourcePids: nil)
     }
     guard activeRefreshTask == nil, let pending = pendingRefreshRequest, postRefresh?.event.isStartup != true else {
         if let postRefresh { scheduleRefresh(postRefresh) }
@@ -357,9 +378,21 @@ func refreshModel() {
 }
 
 @MainActor
-private func refresh() async throws {
+private func scopedWindowProbePids(_ event: RefreshSessionEvent, sourcePids: Set<pid_t>?) -> Set<pid_t>? {
+    guard case .ax = event, let sourcePids, let lastFullWindowProbe,
+          ContinuousClock.now - lastFullWindowProbe < maxScopedWindowProbeAge
+    else { return nil }
+    guard let frontmostPid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return sourcePids }
+    return sourcePids.union([frontmostPid])
+}
+
+@MainActor
+private func refresh(probedPids: Set<pid_t>?) async throws {
     // Garbage collect terminated apps and windows before working with all windows
-    let mapping = try await MacApp.refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    let mapping = try await MacApp.refreshAllAndGetAliveWindowIds(
+        frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        probedPids: probedPids,
+    )
     let aliveWindowIds = mapping.values.flatMap { $0 }.toSet()
 
     for window in MacWindow.allWindows {
@@ -396,7 +429,10 @@ private func refresh() async throws {
             try await group.waitForAll()
         }
     }
-    finalizePersistedFrozenWorldAfterRefresh(aliveWindowIds: aliveWindowIds)
+    if probedPids == nil {
+        lastFullWindowProbe = .now
+        finalizePersistedFrozenWorldAfterRefresh(aliveWindowIds: aliveWindowIds)
+    }
 
     // Garbage collect workspaces after apps, because workspaces contain apps.
     Workspace.reconcileWorkspaceState()
@@ -418,6 +454,7 @@ func refreshObs(_: AXObserver, _ ax: AXUIElement, notif: CFString, _: UnsafeMuta
     // back to invalidating every window of the emitting app.
     let invalidateNativeStateAppPid: pid_t? =
         isMinimizeStateNotif && invalidateNativeStateWindowId == nil ? axTaskLocalAppThreadToken?.pid : nil
+    let sourcePid = axTaskLocalAppThreadToken?.pid
     Task { @MainActor in
         if let invalidateNativeStateWindowId {
             Window.get(byId: invalidateNativeStateWindowId)?.invalidateLastKnownNativeState()
@@ -427,7 +464,7 @@ func refreshObs(_: AXObserver, _ ax: AXUIElement, notif: CFString, _: UnsafeMuta
             }
         }
         if !TrayMenuModel.shared.isEnabled { return }
-        scheduleRefreshSession(.ax(notif))
+        scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
     }
 }
 

@@ -9,9 +9,10 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
     let windowId = ax.containingWindowId()
     let notif = notif as String
     let echoedRect = ownFrameEcho(windowId: windowId, ax, notif: notif)
+    let sourcePid = axTaskLocalAppThreadToken?.pid
     Task { @MainActor in
         if recordOwnFrameEcho(windowId: windowId, echoedRect) { return }
-        await handleMovedEvent(windowId: windowId, notif: notif)
+        await handleMovedEvent(windowId: windowId, notif: notif, sourcePid: sourcePid)
     }
 }
 
@@ -29,7 +30,7 @@ func recordOwnFrameEcho(windowId: UInt32?, _ rect: Rect?) -> Bool {
 }
 
 @MainActor
-private func handleMovedEvent(windowId: UInt32?, notif: String) async {
+private func handleMovedEvent(windowId: UInt32?, notif: String, sourcePid: pid_t?) async {
     if shouldIgnoreMovedObsForCurrentDragSession(windowId: windowId) ||
         WindowMouseInteractionOpacityController.shared.shouldSuppressObserverEvent(windowId: windowId)
     {
@@ -53,7 +54,7 @@ private func handleMovedEvent(windowId: UInt32?, notif: String) async {
     }
     guard let token: RunSessionGuard = .isServerEnabled else { return }
     guard let windowId, let window = Window.get(byId: windowId) else {
-        scheduleRefreshSession(.ax(notif))
+        scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
         return
     }
     if isContinuingManagedDragSessionForMovedEvent(window) { return }
@@ -73,7 +74,7 @@ private func handleMovedEvent(windowId: UInt32?, notif: String) async {
     guard (try? await isManipulatedWithMouse(window)) == true else {
         moveWithMouseSessionWindowIdsInFlight.remove(windowId)
         moveWithMouseTrailingRerunWindowIds.remove(windowId)
-        scheduleRefreshSession(.ax(notif))
+        scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
         return
     }
     Task {
@@ -81,7 +82,7 @@ private func handleMovedEvent(windowId: UInt32?, notif: String) async {
             moveWithMouseSessionWindowIdsInFlight.remove(windowId)
             if moveWithMouseTrailingRerunWindowIds.remove(windowId) != nil {
                 Task { @MainActor in
-                    await handleMovedEvent(windowId: windowId, notif: notif)
+                    await handleMovedEvent(windowId: windowId, notif: notif, sourcePid: sourcePid)
                 }
             }
         }

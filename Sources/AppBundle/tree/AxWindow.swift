@@ -73,6 +73,24 @@ extension [String: AnyObject] {
     }
 }
 
+struct AxAttributeSnapshot: AxUiElementMock {
+    private let element: AXUIElement
+    private let keys: Set<String>
+    private let values: [String: AnyObject]
+
+    init(_ element: AXUIElement, _ keys: [String]) {
+        self.element = element
+        self.keys = Set(keys)
+        self.values = element.getMultiple(keys)
+    }
+
+    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? {
+        keys.contains(attr.key) ? values[attr.key].flatMap(attr.getter) : element.get(attr)
+    }
+
+    func containingWindowId() -> CGWindowID? { element.containingWindowId() }
+}
+
 final class AxWindow {
     let windowId: UInt32
     let ax: AXUIElement
