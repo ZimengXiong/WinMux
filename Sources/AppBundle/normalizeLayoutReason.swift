@@ -1,3 +1,14 @@
+private let popupSettlingPeriod: Duration = .seconds(10)
+private let popupRecheckInterval: Duration = .seconds(2)
+
+private struct PopupCheck {
+    let nativeStateToken: UInt64
+    let firstCheckedAt: ContinuousClock.Instant
+    let checkedAt: ContinuousClock.Instant
+}
+
+@MainActor private var popupChecks: [UInt32: PopupCheck] = [:]
+
 @MainActor
 func normalizeLayoutReason() async throws {
     for workspace in Workspace.all {
@@ -10,14 +21,47 @@ func normalizeLayoutReason() async throws {
 
 @MainActor
 private func validateStillPopups() async throws {
-    for node in macosPopupWindowsContainer.children {
-        guard let popup = node as? MacWindow else { continue }
-        let windowLevel = getWindowLevel(for: popup.windowId)
-        if try await popup.isWindowHeuristic(windowLevel) {
-            try await popup.relayoutWindow(on: focus.workspace)
-            try await tryOnWindowDetected(popup)
+    let popups = macosPopupWindowsContainer.children.filterIsInstance(of: MacWindow.self)
+    let popupIds = popups.map(\.windowId).toSet()
+    popupChecks = popupChecks.filter { popupIds.contains($0.key) }
+    let candidates = popups.filter(shouldRecheckPopup)
+    let promotedIndices = try await withThrowingTaskGroup(of: Int?.self) { group in
+        for (index, popup) in candidates.enumerated() {
+            let windowLevel = getWindowLevel(for: popup.windowId)
+            group.addTask { @Sendable @MainActor in
+                let nativeStateToken = popup.nativeStateObservationToken()
+                let isWindow = try await popup.isWindowHeuristic(windowLevel)
+                let now = ContinuousClock.now
+                popupChecks[popup.windowId] = PopupCheck(
+                    nativeStateToken: nativeStateToken,
+                    firstCheckedAt: popupChecks[popup.windowId]?.firstCheckedAt ?? now,
+                    checkedAt: now,
+                )
+                return isWindow ? index : nil
+            }
         }
+        var result: [Int] = []
+        for try await index in group {
+            if let index { result.append(index) }
+        }
+        return result.sorted()
     }
+    for index in promotedIndices {
+        let popup = candidates[index]
+        guard popup.parent === macosPopupWindowsContainer else { continue }
+        popupChecks[popup.windowId] = nil
+        try await popup.relayoutWindow(on: focus.workspace)
+        try await tryOnWindowDetected(popup)
+    }
+}
+
+@MainActor
+private func shouldRecheckPopup(_ popup: MacWindow) -> Bool {
+    guard let lastCheck = popupChecks[popup.windowId] else { return true }
+    let now = ContinuousClock.now
+    return lastCheck.nativeStateToken != popup.nativeStateObservationToken() ||
+        now - lastCheck.firstCheckedAt < popupSettlingPeriod ||
+        now - lastCheck.checkedAt >= popupRecheckInterval
 }
 
 @MainActor

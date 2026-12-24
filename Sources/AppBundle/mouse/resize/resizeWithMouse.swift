@@ -4,7 +4,10 @@ import Common
 func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
     let windowId = ax.containingWindowId()
+    let echoedRect = ownFrameEcho(windowId: windowId, ax, notif: notif)
+    let sourcePid = axTaskLocalAppThreadToken?.pid
     Task { @MainActor in
+        if recordOwnFrameEcho(windowId: windowId, echoedRect) { return }
         if WindowMouseInteractionOpacityController.shared.shouldSuppressObserverEvent(windowId: windowId) {
             return
         }
@@ -19,16 +22,16 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
         }
         guard RunSessionGuard.isServerEnabled != nil else { return }
         guard let windowId, let window = Window.get(byId: windowId) else {
-            scheduleRefreshSession(.ax(notif))
+            scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
             return
         }
         if isContinuingManagedDragSessionForResizedEvent(windowId) { return }
         guard try await isManipulatedWithMouse(window) else {
-            scheduleRefreshSession(.ax(notif))
+            scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
             return
         }
         guard window.parent is TilingContainer else {
-            scheduleRefreshSession(.ax(notif))
+            scheduleRefreshSession(.ax(notif), sourcePid: sourcePid)
             return
         }
         WindowMouseInteractionDriver.shared.startResize(windowId: window.windowId)

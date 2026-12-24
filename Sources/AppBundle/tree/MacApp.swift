@@ -16,6 +16,7 @@ final class MacApp: AbstractApp {
     /// timeout (and then acting as if no window were focused at all).
     private let axAppFastTimeout: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
+    private let enhancedUserInterface: EnhancedUserInterfaceHold
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private var windowsCount = 0
     var lastNativeFocusedWindowId: UInt32? = nil
@@ -31,12 +32,16 @@ final class MacApp: AbstractApp {
     //      and make deinitialization automatic in deinit
     @MainActor static var allAppsMap: [pid_t: MacApp] = [:]
     @MainActor private static var wipPids: [pid_t: AwaitableOneTimeBroadcastLatch] = [:]
+    @MainActor private static var registrationRetryAttempts: [pid_t: Int] = [:]
+    private static let maxRegistrationRetryAttempts = 5
+    private static let registrationRetryDelay: Duration = .milliseconds(100)
 
     private init(_ nsApp: NSRunningApplication, _ axApp: AXUIElement, _ axAppFastTimeout: AXUIElement, _ axSubscriptions: [AxSubscription], _ thread: Thread) {
         self.nsApp = nsApp
         self.axApp = .init(axApp)
         self.axAppFastTimeout = .init(axAppFastTimeout)
         self.pid = nsApp.processIdentifier
+        self.enhancedUserInterface = EnhancedUserInterfaceHold(pid: nsApp.processIdentifier, self.axApp)
         self.rawAppBundleId = nsApp.bundleIdentifier
         self.appId = nsApp.bundleIdentifier.flatMap { KnownBundleId.init(rawValue: $0) }
         assert(!axSubscriptions.isEmpty)
@@ -85,10 +90,16 @@ final class MacApp: AbstractApp {
                     let subscriptions = (try? AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
                     let isGood = !subscriptions.isEmpty
                     let app = isGood ? MacApp(nsApp, axApp, axAppFastTimeout, subscriptions, Thread.current) : nil
+                    let shouldRetry = !isGood && mayRegisterOnRetry(axAppFastTimeout)
                     Task { @MainActor in
                         allAppsMap[pid] = app
-                        await wip.signalToAll()
                         wipPids[pid] = nil
+                        if shouldRetry {
+                            scheduleRegistrationRetry(nsApp)
+                        } else {
+                            registrationRetryAttempts[pid] = nil
+                        }
+                        await wip.signalToAll()
                     }
                     if isGood {
                         CFRunLoopRun()
@@ -97,6 +108,30 @@ final class MacApp: AbstractApp {
             }
             thread.name = "AxAppThread \(nsApp.idForDebug)"
             thread.start()
+        }
+    }
+
+    private static func mayRegisterOnRetry(_ axApp: AXUIElement) -> Bool {
+        var raw: AnyObject?
+        return switch AXUIElementCopyAttributeValue(axApp, kAXRoleAttribute as CFString, &raw) {
+            case .cannotComplete, .success: true
+            default: false
+        }
+    }
+
+    @MainActor
+    private static func scheduleRegistrationRetry(_ nsApp: NSRunningApplication) {
+        let pid = nsApp.processIdentifier
+        registrationRetryAttempts = registrationRetryAttempts.filter { NSRunningApplication(processIdentifier: $0.key) != nil }
+        let attempt = registrationRetryAttempts[pid, default: 0] + 1
+        guard attempt <= maxRegistrationRetryAttempts, !nsApp.isTerminated else { return }
+        registrationRetryAttempts[pid] = attempt
+        Task { @MainActor in
+            try await Task.sleep(for: registrationRetryDelay)
+            if allAppsMap[pid] != nil || nsApp.isTerminated { return }
+            if try await getOrRegister(nsApp) != nil {
+                scheduleRefreshSession(.ax(kAXWindowCreatedNotification as String), sourcePid: pid)
+            }
         }
     }
 
@@ -220,15 +255,18 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: UInt32, _ topLeft: CGPoint?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId) { [axApp] window, job in
-            try setFrame(window, app: axApp.threadGuarded, topLeft, size, job)
+        let requestSerial = AxFrameRecords.registerRequest(windowId)
+        setFrameJobs[windowId] = withAxWindowAsync(windowId) { [enhancedUserInterface] window, job in
+            try setFrame(window, enhancedUserInterface, topLeft, size, requestSerial: requestSerial, job)
         }
     }
 
     func setAxFrameBlocking(_ windowId: UInt32, _ topLeft: CGPoint?, _ size: CGSize?) async throws {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        try await withWindow(windowId) { [axApp] window, job in
-            try setFrame(window, app: axApp.threadGuarded, topLeft, size, job)
+        let requestSerial = AxFrameRecords.registerRequest(windowId)
+        try await withAxWindow(windowId) { [enhancedUserInterface] window, job in
+            defer { enhancedUserInterface.restore() }
+            try setFrame(window, enhancedUserInterface, topLeft, size, requestSerial: requestSerial, job)
         }
     }
 
@@ -252,15 +290,14 @@ final class MacApp: AbstractApp {
 
     func getAxRect(_ windowId: UInt32) async throws -> Rect? {
         try await withWindow(windowId) { window, job in
-            guard let topLeftCorner = window.get(Ax.topLeftCornerAttr) else { return nil }
-            guard let size = window.get(Ax.sizeAttr) else { return nil }
-            return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
+            window.getFrame()
         }
     }
 
     func isWindowHeuristic(_ windowId: UInt32, _ windowLevel: MacOsWindowLevel?) async throws -> Bool {
         return try await withWindow(windowId) { [nsApp, axApp, appId] window, job in
-            window.isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
+            AxAttributeSnapshot(window, windowHeuristicAttributes)
+                .isWindowHeuristic(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
         } == true
     }
 
@@ -357,7 +394,7 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor
-    static func refreshAllAndGetAliveWindowIds(frontmostAppBundleId: String?) async throws -> [MacApp: [UInt32]] {
+    static func refreshAllAndGetAliveWindowIds(frontmostAppBundleId: String?, probedPids: Set<pid_t>? = nil) async throws -> [MacApp: [UInt32]] {
         for (_, app) in MacApp.allAppsMap { // gc dead apps
             try checkCancellation()
             if app.nsApp.isTerminated {
@@ -373,14 +410,18 @@ final class MacApp: AbstractApp {
                     )
                 }
             }
+            @MainActor func shouldProbe(_ pid: pid_t) -> Bool {
+                guard let probedPids else { return true }
+                return probedPids.contains(pid) || MacApp.allAppsMap[pid] == nil
+            }
             // Register new apps
             for nsApp in NSWorkspace.shared.runningApplications {
                 try checkCancellation()
-                if nsApp.activationPolicy == .regular {
+                if nsApp.activationPolicy == .regular && shouldProbe(nsApp.processIdentifier) {
                     refreshTheApp(nsApp)
                 }
             }
-            for (_, app) in MacApp.allAppsMap {
+            for (pid, app) in MacApp.allAppsMap where shouldProbe(pid) {
                 try checkCancellation()
                 // "About this Mac" window, TouchID, and a lot of other utility windows
                 // We don't monitor them actively as we do for regular apps, but if a window of one of those utility
@@ -393,6 +434,12 @@ final class MacApp: AbstractApp {
             for try await (pid, windowIds) in group {
                 if let app = MacApp.allAppsMap[pid] {
                     result[app] = windowIds
+                }
+            }
+            if let probedPids {
+                let knownWindows = Dictionary(grouping: MacWindow.allWindows) { $0.macApp.pid }
+                for (pid, app) in MacApp.allAppsMap where result[app] == nil && !probedPids.contains(pid) {
+                    result[app] = (knownWindows[pid] ?? []).map(\.windowId)
                 }
             }
             return result
@@ -408,11 +455,14 @@ final class MacApp: AbstractApp {
         let (alive, dead) = try await thread.runInLoop { [nsApp, windows, axApp] (job) -> ([UInt32], [UInt32]) in
             var alive: [UInt32: AxWindow] = windows.threadGuarded
             var dead = [UInt32: AxWindow]()
+            let listed = axApp.threadGuarded.get(Ax.windowsAttr) ?? []
+            let listedElements = Dictionary(listed.map { ($0.windowId, $0.ax) }, uniquingKeysWith: { first, _ in first })
             // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
             // Second and third lines of defence are technically needed only to avoid potential flickering
             if frontmostAppBundleId != lockScreenAppBundleId {
                 (alive, dead) = try alive.partition {
                     try job.checkCancellation()
+                    if let element = listedElements[$0.key], CFEqual(element, $0.value.ax) { return true }
                     let (windowId, error) = $0.value.ax.containingWindowIdWithError()
                     if windowId != nil { return true }
                     // .cannotComplete means the app didn't answer (CPU-starved or briefly
@@ -424,7 +474,7 @@ final class MacApp: AbstractApp {
                 }
             }
 
-            for (id, window) in axApp.threadGuarded.get(Ax.windowsAttr) ?? [] {
+            for (id, window) in listed {
                 try job.checkCancellation()
                 try alive.getOrRegisterAxWindow(windowId: id, window, nsApp, job)
             }
@@ -445,7 +495,8 @@ final class MacApp: AbstractApp {
             job.cancel()
         }
         setFrameJobs = [:]
-        thread?.runInLoopAsync { [windows, appAxSubscriptions, axApp, axAppFastTimeout] job in
+        thread?.runInLoopAsync { [windows, appAxSubscriptions, axApp, axAppFastTimeout, enhancedUserInterface] job in
+            enhancedUserInterface.destroy()
             appAxSubscriptions.destroy() // Destroy AX objects in reverse order of their creation
             windows.destroy()
             axAppFastTimeout.destroy()
@@ -456,19 +507,39 @@ final class MacApp: AbstractApp {
     }
 
     private func withWindow<T>(_ windowId: UInt32, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?) async throws -> T? {
-        try await thread?.runInLoop { [windows] job in
-            guard let window = windows.threadGuarded[windowId] else { return nil }
-            return try body(window.ax, job)
-        }
+        try await withAxWindow(windowId) { window, job in try body(window.ax, job) }
     }
 
     private func withWindowAsync(_ windowId: UInt32, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> ()) -> RunLoopJob {
+        withAxWindowAsync(windowId) { window, job in try body(window.ax, job) }
+    }
+
+    private func withAxWindow<T>(_ windowId: UInt32, _ body: @Sendable @escaping (AxWindow, RunLoopJob) throws -> T?) async throws -> T? {
+        try await thread?.runInLoop { [windows] job in
+            guard let window = windows.threadGuarded[windowId] else { return nil }
+            return try body(window, job)
+        }
+    }
+
+    private func withAxWindowAsync(_ windowId: UInt32, _ body: @Sendable @escaping (AxWindow, RunLoopJob) throws -> ()) -> RunLoopJob {
         thread?.runInLoopAsync { [windows] job in
             guard let window = windows.threadGuarded[windowId] else { return }
-            try? body(window.ax, job)
+            try? body(window, job)
         } ?? .cancelled
     }
 }
+
+private let windowHeuristicAttributes: [String] = [
+    Ax.identifierAttr.key,
+    Ax.closeButtonAttr.key,
+    Ax.fullscreenButtonAttr.key,
+    Ax.zoomButtonAttr.key,
+    Ax.minimizeButtonAttr.key,
+    Ax.isFocused.key,
+    Ax.isMainAttr.key,
+    Ax.subroleAttr.key,
+    Ax.titleAttr.key,
+]
 
 func shouldUseActivationOnlyForNativeFocus(
     targetWindowId: UInt32,

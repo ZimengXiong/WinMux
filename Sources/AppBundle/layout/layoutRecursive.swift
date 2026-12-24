@@ -135,7 +135,10 @@ extension Window {
             return
         }
         let workspace = context.workspace
-        let windowRect = try await getAxRect() // Probably not idempotent
+        let canUseCachedRect = refreshSessionEvent?.requiresHiddenWindowsReassertion != true &&
+            !AxFrameRecords.hasPendingRequest(windowId)
+        let cachedRect = canUseCachedRect ? lastKnownActualRect : nil
+        let windowRect = if let cachedRect { cachedRect } else { try await getAxRect() }
         let currentMonitor = windowRect?.center.monitorApproximation
         if let currentMonitor, let windowRect, workspace != currentMonitor.activeWorkspace {
             let windowTopLeftCorner = windowRect.topLeftCorner
