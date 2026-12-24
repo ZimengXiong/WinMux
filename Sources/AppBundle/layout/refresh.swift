@@ -4,8 +4,20 @@ import Common
 @MainActor
 private var activeRefreshTask: Task<(), any Error>? = nil
 
+private struct RefreshRequest {
+    var event: RefreshSessionEvent
+    var optimisticallyPreLayoutWorkspaces: Bool
+
+    func merging(_ new: RefreshRequest) -> RefreshRequest {
+        RefreshRequest(
+            event: mergeRefreshEvents(event, new.event),
+            optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces || new.optimisticallyPreLayoutWorkspaces,
+        )
+    }
+}
+
 @MainActor
-private var activeScheduledRefreshEvent: RefreshSessionEvent? = nil
+private var activeScheduledRefresh: RefreshRequest? = nil
 
 @MainActor
 private var activeScheduledRefreshGeneration: UInt64 = 0
@@ -50,7 +62,7 @@ func shouldSyncFocusBackToMacOs(
 }
 
 @MainActor
-private var pendingRefreshRequest: (event: RefreshSessionEvent, optimisticallyPreLayoutWorkspaces: Bool)? = nil
+private var pendingRefreshRequest: RefreshRequest? = nil
 
 /// When two refresh requests coalesce, keep the event whose session does more work, so the
 /// follow-up session covers the requirements of every event that arrived while one was running.
@@ -72,13 +84,22 @@ func scheduleRefreshSession(
     _ event: RefreshSessionEvent,
     optimisticallyPreLayoutWorkspaces: Bool = false,
 ) {
+    scheduleRefresh(RefreshRequest(
+        event: event,
+        optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
+    ))
+}
+
+@MainActor
+private func scheduleRefresh(_ request: RefreshRequest) {
+    let event = request.event
     // Only a *pending* geometry/reset session makes a new geometry event redundant: it hasn't
     // started yet, so it will observe this move. The *active* one may already be past its layout
     // pass, and dropping against it lost the last kAXMoved/kAXResized of an app that resizes its
     // own tiled window (session restore, Electron) right after we laid it out, leaving the window
     // off-layout until some unrelated event. Such events coalesce into the pending follow-up.
     if shouldDropScheduledRefresh(event, activeEvent: pendingRefreshRequest?.event) {
-        debugFocusLog("scheduleRefreshSession dropped event=\(event) active=\(activeScheduledRefreshEvent?.description ?? "nil") pending=\(pendingRefreshRequest?.event.description ?? "nil")")
+        debugFocusLog("scheduleRefreshSession dropped event=\(event) active=\(activeScheduledRefresh?.event.description ?? "nil") pending=\(pendingRefreshRequest?.event.description ?? "nil")")
         return
     }
     // Coalesce instead of cancel-and-restart: cancelling the in-flight session on every event
@@ -86,14 +107,12 @@ func scheduleRefreshSession(
     // and never completed until the burst quieted down. Let the active session finish, then
     // run a single follow-up session on behalf of all events that arrived in the meantime.
     if activeRefreshTask != nil {
-        pendingRefreshRequest = pendingRefreshRequest.map {
-            (mergeRefreshEvents($0.event, event), $0.optimisticallyPreLayoutWorkspaces || optimisticallyPreLayoutWorkspaces)
-        } ?? (event, optimisticallyPreLayoutWorkspaces)
+        pendingRefreshRequest = pendingRefreshRequest?.merging(request) ?? request
         return
     }
     activeScheduledRefreshGeneration += 1
     let generation = activeScheduledRefreshGeneration
-    activeScheduledRefreshEvent = event
+    activeScheduledRefresh = request
     let override = scheduledRefreshOverrideForTests
     activeRefreshTask = Task { @MainActor in
         defer {
@@ -101,19 +120,19 @@ func scheduleRefreshSession(
             // responsible for the next refresh, so don't drain the pending request from here.
             if activeScheduledRefreshGeneration == generation {
                 activeRefreshTask = nil
-                activeScheduledRefreshEvent = nil
+                activeScheduledRefresh = nil
                 if let pending = pendingRefreshRequest {
                     pendingRefreshRequest = nil
-                    scheduleRefreshSession(pending.event, optimisticallyPreLayoutWorkspaces: pending.optimisticallyPreLayoutWorkspaces)
+                    scheduleRefresh(pending)
                 }
             }
         }
         do {
             try checkCancellation()
             if let override {
-                try await override(event, optimisticallyPreLayoutWorkspaces)
+                try await override(event, request.optimisticallyPreLayoutWorkspaces)
             } else {
-                try await runRefreshSessionBlocking(event, optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces)
+                try await runRefreshSessionBlocking(event, optimisticallyPreLayoutWorkspaces: request.optimisticallyPreLayoutWorkspaces)
             }
         } catch is CancellationError {
             return
@@ -135,7 +154,9 @@ func runRefreshSessionBlocking(
     try await $refreshSessionEvent.withValue(event) {
         try await $_isStartup.withValue(event.isStartup) {
             try await $_refreshSessionFocusSnapshot.withValue(focusSnapshot) {
-                let frontmostActivationPolicy = NSWorkspace.shared.frontmostApplication?.activationPolicy
+                let frontmostActivationPolicy: NSApplication.ActivationPolicy? = isUnitTest
+                    ? .regular
+                    : NSWorkspace.shared.frontmostApplication?.activationPolicy
                 let nativeFocused = try await getNativeFocusedWindow()
                 try checkCancellation()
                 if let nativeFocused { try await debugWindowsIfRecording(nativeFocused) }
@@ -169,9 +190,6 @@ func runRefreshSessionBlocking(
                 // went fullscreen into the workspace's fullscreen container, which is where the
                 // suppression reads it from.
                 updateNativeFullscreenChromeSuppression()
-                updateTrayText()
-                await updateWorkspaceSidebarModel()
-                SecureInputPanel.shared.refresh()
                 if shouldLayoutWorkspaces {
                     try await layoutWorkspaces()
                     try checkCancellation()
@@ -192,6 +210,9 @@ func runRefreshSessionBlocking(
                         }
                     }
                 }
+                updateTrayText()
+                await updateWorkspaceSidebarModel()
+                SecureInputPanel.shared.refresh()
                 await updateWindowTabModel()
                 debugFocusLog("runRefreshSessionBlocking end event=\(event) nativeFocused=\(nativeFocused?.windowId.description ?? "nil") focus=\(debugDescribe(focus))")
             }
@@ -208,26 +229,24 @@ func runLightSession<T>(
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
-    // Re-queue a cancelled reassertion event before dropping the task. Every other requirement
-    // is re-derived by the next session, but re-parking hidden windows has no other trigger:
-    // macOS moved them with no AX events delivered, so nothing later will ask for it again.
-    // Without this, a hotkey or CLI command issued right after a wake cancels the wake session
-    // mid-flight and the windows stay drifted until the next sleep cycle.
-    if let cancelledEvent = activeScheduledRefreshEvent, !cancelledEvent.isStartup, cancelledEvent.requiresHiddenWindowsReassertion {
-        pendingRefreshRequest = pendingRefreshRequest.map {
-            (mergeRefreshEvents($0.event, cancelledEvent), $0.optimisticallyPreLayoutWorkspaces)
-        } ?? (cancelledEvent, false)
+    if var cancelled = activeScheduledRefresh, !cancelled.event.isStartup,
+       cancelled.event.requiresWindowRefreshBarrier || cancelled.event.requiresHiddenWindowsReassertion
+    {
+        cancelled.optimisticallyPreLayoutWorkspaces = false
+        pendingRefreshRequest = pendingRefreshRequest?.merging(cancelled) ?? cancelled
     }
     activeRefreshTask?.cancel() // Give priority to runSession
     activeRefreshTask = nil
-    activeScheduledRefreshEvent = nil
+    activeScheduledRefresh = nil
     // Invalidate the cancelled task's generation so its defer doesn't spawn a coalesced
     // follow-up session in the middle of this light session. The post-refresh scheduled at
     // the end of the light session (or any later event) picks the pending request up instead.
     activeScheduledRefreshGeneration += 1
+    var postRefreshEvent: RefreshSessionEvent? = nil
+    defer { scheduleRefreshAfterLightSession(postRefreshEvent) }
     let focusSnapshot = captureRefreshSessionFocusSnapshot()
     debugFocusLog("runLightSession begin event=\(event) snapshot=\(debugDescribe(focusSnapshot))")
-    return try await $refreshSessionEvent.withValue(event) {
+    let result = try await $refreshSessionEvent.withValue(event) {
         try await $_isStartup.withValue(event.isStartup) {
             try await $_refreshSessionFocusSnapshot.withValue(focusSnapshot) {
                 let nativeFocused = try await getNativeFocusedWindow()
@@ -245,23 +264,35 @@ func runLightSession<T>(
                 let focusAfter = focus.windowOrNil
 
                 updateNativeFullscreenChromeSuppression()
+                try await layoutWorkspaces()
+                try checkCancellation()
+                if focusBefore != focusAfter && focus.windowOrNil == focusAfter {
+                    focusAfter?.nativeFocus() // syncFocusToMacOs
+                }
                 updateTrayText()
                 await updateWorkspaceSidebarModel()
                 SecureInputPanel.shared.refresh()
-                try await layoutWorkspaces()
-                try checkCancellation()
                 await updateWindowTabModel()
-                if focusBefore != focusAfter {
-                    focusAfter?.nativeFocus() // syncFocusToMacOs
-                }
-                if shouldSchedulePostRefresh {
-                    scheduleRefreshSession(event)
-                }
                 debugFocusLog("runLightSession end event=\(event) nativeFocused=\(nativeFocused?.windowId.description ?? "nil") focusBefore=\(focusBefore?.windowId.description ?? "nil") focusAfter=\(focusAfter?.windowId.description ?? "nil") logicalFocus=\(debugDescribe(focus))")
                 return result
             }
         }
     }
+    if shouldSchedulePostRefresh { postRefreshEvent = event }
+    return result
+}
+
+@MainActor
+private func scheduleRefreshAfterLightSession(_ postRefreshEvent: RefreshSessionEvent?) {
+    let postRefresh = postRefreshEvent.map {
+        RefreshRequest(event: $0, optimisticallyPreLayoutWorkspaces: false)
+    }
+    guard activeRefreshTask == nil, let pending = pendingRefreshRequest, postRefresh?.event.isStartup != true else {
+        if let postRefresh { scheduleRefresh(postRefresh) }
+        return
+    }
+    pendingRefreshRequest = nil
+    scheduleRefresh(postRefresh.map(pending.merging) ?? pending)
 }
 
 @MainActor
@@ -270,7 +301,7 @@ func setScheduledRefreshOverrideForTests(
 ) {
     activeRefreshTask?.cancel()
     activeRefreshTask = nil
-    activeScheduledRefreshEvent = nil
+    activeScheduledRefresh = nil
     pendingRefreshRequest = nil
     scheduledRefreshOverrideForTests = override
 }
@@ -282,7 +313,7 @@ func setBlockingRefreshOverridesForTests(
 ) {
     activeRefreshTask?.cancel()
     activeRefreshTask = nil
-    activeScheduledRefreshEvent = nil
+    activeScheduledRefresh = nil
     pendingRefreshRequest = nil
     refreshOverrideForTests = refresh
     normalizeLayoutReasonOverrideForTests = normalizeLayoutReason
@@ -405,16 +436,20 @@ enum OptimalHideCorner {
 }
 
 @MainActor
+private func unhideFromCornerIfShown(_ window: MacWindow) {
+    if shouldKeepWindowHiddenForVisibleWorkspaceLayout(window) { return }
+    let wasHidden = window.isHiddenInCorner
+    window.unhideFromCorner()
+    if wasHidden && !window.isHiddenInCorner {
+        window.recordAuthoritativeActualRect(nil)
+    }
+}
+
+@MainActor
 private func layoutWorkspaces() async throws {
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
-            workspace.allLeafWindowsRecursive.forEach { window in
-                guard let macWindow = window as? MacWindow else { return }
-                if shouldKeepWindowHiddenForVisibleWorkspaceLayout(window) {
-                    return
-                }
-                macWindow.unhideFromCorner()
-            }
+            workspace.allLeafWindowsRecursive.filterIsInstance(of: MacWindow.self).forEach(unhideFromCornerIfShown)
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
         return
@@ -448,20 +483,16 @@ private func layoutWorkspaces() async throws {
     // to reduce flicker, first unhide visible workspaces, then hide invisible ones
     for monitor in monitors {
         let workspace = monitor.activeWorkspace
-        workspace.allLeafWindowsRecursive.forEach { window in
-            guard let macWindow = window as? MacWindow else { return }
-            if shouldKeepWindowHiddenForVisibleWorkspaceLayout(window) {
-                return
-            }
-            macWindow.unhideFromCorner()
-        }
+        workspace.allLeafWindowsRecursive.filterIsInstance(of: MacWindow.self).forEach(unhideFromCornerIfShown)
         try await workspace.layoutWorkspace()
+        try checkCancellation()
     }
     for workspace in Workspace.all where !workspace.isVisible {
         let corner = monitorToOptimalHideCorner[workspace.workspaceMonitor.rect.topLeftCorner] ?? .bottomRightCorner
         let shouldReassertHiddenWindows = refreshSessionEvent?.requiresHiddenWindowsReassertion == true
         for window in workspace.allLeafWindowsRecursive {
-            guard let macWindow = window as? MacWindow else { continue }
+            guard let macWindow = window as? MacWindow, macWindow.nodeWorkspace?.isVisible == false else { continue }
+            let rectBeforeParking = macWindow.lastKnownActualRect ?? macWindow.lastAppliedLayoutPhysicalRect
             macWindow.lastAppliedLayoutPhysicalRect = nil
             macWindow.lastAppliedLayoutVirtualRect = nil
             // A nil cached rect means a geometry event arrived since the window was last
@@ -472,9 +503,19 @@ private func layoutWorkspaces() async throws {
             // confirmed parked position cost nothing.
             let geometryUnconfirmed = macWindow.lastKnownActualRect == nil
             if geometryUnconfirmed {
-                _ = try? await macWindow.getAxRect()
+                if !macWindow.isHiddenInCorner, let rectBeforeParking {
+                    macWindow.recordAuthoritativeActualRect(rectBeforeParking)
+                } else {
+                    _ = try? await macWindow.getAxRect()
+                    guard macWindow.nodeWorkspace?.isVisible == false else { continue }
+                }
             }
             try await macWindow.hideInCorner(corner, force: shouldReassertHiddenWindows || geometryUnconfirmed)
+            if let shownWorkspace = macWindow.nodeWorkspace, shownWorkspace.isVisible, macWindow.isHiddenInCorner {
+                unhideFromCornerIfShown(macWindow)
+                macWindow.lastAppliedLayoutPhysicalRect = nil
+                try await shownWorkspace.layoutWorkspace()
+            }
         }
     }
 }
