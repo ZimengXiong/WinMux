@@ -136,9 +136,13 @@ final class MacWindow: Window {
         }
         // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
         if !isHiddenInCorner {
-            guard let windowRect = try await getAxRect() else { return }
+            var windowRect = lastKnownActualRect
+            if isFloating {
+                windowRect = try await getAxRect()
+                if windowRect == nil { return }
+            }
             // Check for isHiddenInCorner for the second time because of the suspension point above
-            if !isHiddenInCorner {
+            if !isHiddenInCorner, let windowRect {
                 let topLeftCorner = windowRect.topLeftCorner
                 let monitorRect = windowRect.center.monitorApproximation.rect // Similar to layoutFloatingWindow. Non idempotent
                 let absolutePoint = topLeftCorner - monitorRect.topLeftCorner
@@ -149,7 +153,9 @@ final class MacWindow: Window {
         let p: CGPoint
         switch corner {
             case .bottomLeftCorner:
-                guard let s = try await getAxSize() else { fallthrough }
+                var size = lastKnownActualRect?.size
+                if size == nil { size = try await getAxSize() }
+                guard let s = size else { fallthrough }
                 // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/WinMux/issues/527
                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                 let onePixelOffset = macApp.appId == .zoom ? .zero : CGPoint(x: 1, y: -1)
@@ -166,16 +172,20 @@ final class MacWindow: Window {
 
     @MainActor
     func unhideFromCorner() {
-        guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
+        guard isHiddenInCorner else { return }
         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
         guard let parent else { return }
 
         func restoreToSavedWorkspacePosition() {
             let workspaceRect = nodeWorkspace.workspaceMonitor.rect
-            var newX = workspaceRect.topLeftX + workspaceRect.width * prevUnhiddenProportionalPositionInsideWorkspaceRect.x
-            var newY = workspaceRect.topLeftY + workspaceRect.height * prevUnhiddenProportionalPositionInsideWorkspaceRect.y
             let windowWidth = lastKnownActualRect?.width ?? lastFloatingSize?.width ?? 0
             let windowHeight = lastKnownActualRect?.height ?? lastFloatingSize?.height ?? 0
+            let proportionalPosition = prevUnhiddenProportionalPositionInsideWorkspaceRect ?? CGPoint(
+                x: (1 - windowWidth / workspaceRect.width) / 2,
+                y: (1 - windowHeight / workspaceRect.height) / 2,
+            )
+            var newX = workspaceRect.topLeftX + workspaceRect.width * proportionalPosition.x
+            var newY = workspaceRect.topLeftY + workspaceRect.height * proportionalPosition.y
             newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
             newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
             setAxFrame(CGPoint(x: newX, y: newY), nil)
@@ -195,7 +205,7 @@ final class MacWindow: Window {
     }
 
     override var isHiddenInCorner: Bool {
-        prevUnhiddenProportionalPositionInsideWorkspaceRect != nil
+        hiddenInCorner != nil
     }
 
     override func getAxSize() async throws -> CGSize? {
