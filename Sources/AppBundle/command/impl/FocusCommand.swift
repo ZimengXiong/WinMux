@@ -179,22 +179,28 @@ private func currentTabGroupData(_ target: LiveFocus) -> (group: TilingContainer
 }
 
 @MainActor private func makeFloatingWindowsSeenAsTiling(workspace: Workspace) async throws -> [FloatingWindowData] {
+    var placements: [FloatingWindowPlacement] = []
+    for window in workspace.floatingWindows {
+        guard let center = try await window.getCenter() else { continue }
+        let target = center.coerce(in: workspace.workspaceMonitor.visibleRectPaddedByOuterGaps)?
+            .findIn(tree: workspace.rootTilingContainer, virtual: true)
+        let targetCenter = try await target?.getCenter()
+        placements.append(FloatingWindowPlacement(window: window, center: center, target: target, targetCenter: targetCenter))
+    }
+
     let mruBefore = workspace.mostRecentWindowRecursive
     defer {
         mruBefore?.markAsMostRecentChild()
     }
     var _floatingWindows: [FloatingWindowData] = []
-    for window in workspace.floatingWindows {
-        let center = try await window.getCenter() // todo bug: we shouldn't access ax api here. What if the window was moved but it wasn't committed to ax yet?
-        guard let center else { continue }
-
+    for placement in placements where placement.window.parent === workspace {
+        let window = placement.window
+        let center = placement.center
         let tilingParent: TilingContainer
         let index: Int
-        if let target = center.coerce(in: workspace.workspaceMonitor.visibleRectPaddedByOuterGaps)?
-            .findIn(tree: workspace.rootTilingContainer, virtual: true)
-        {
-            guard let targetCenter = try await target.getCenter() else { continue }
-            guard let _tilingParent = target.parent as? TilingContainer else { continue }
+        if let target = placement.target {
+            guard let targetCenter = placement.targetCenter else { continue }
+            guard let _tilingParent = target.parent as? TilingContainer, target.nodeWorkspace == workspace else { continue }
             tilingParent = _tilingParent
             index = center.getProjection(tilingParent.orientation) >= targetCenter.getProjection(tilingParent.orientation)
                 ? target.ownIndex.orDie() + 1
@@ -230,6 +236,13 @@ private func currentTabGroupData(_ target: LiveFocus) -> (group: TilingContainer
     for floating in floatingWindows {
         floating.window.bind(to: workspace, adaptiveWeight: floating.adaptiveWeight, index: INDEX_BIND_LAST)
     }
+}
+
+private struct FloatingWindowPlacement {
+    let window: Window
+    let center: CGPoint
+    let target: Window?
+    let targetCenter: CGPoint?
 }
 
 private struct FloatingWindowData {
