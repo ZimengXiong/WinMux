@@ -326,7 +326,7 @@ enum ResOrTimeout<T> {
 
 extension AxUiElementMock {
     func getUnlessTimeout<Attr: ReadableAttr>(_ attr: Attr) throws -> Attr.T? {
-        isUnitTest ? get(attr) : try cast.getOrTimeout(attr).valueOrThrow()
+        try getOrTimeout(attr).valueOrThrow()
     }
 }
 

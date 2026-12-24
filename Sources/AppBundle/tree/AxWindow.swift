@@ -43,16 +43,18 @@ enum AxFrameRecords {
 }
 
 extension AXUIElement {
-    func getMultiple(_ keys: [String]) -> [String: AnyObject] {
+    func getMultiple(_ keys: [String]) -> [String: AnyObject] { getMultipleOrTimeout(keys).valueOrNil ?? [:] }
+
+    func getMultipleOrTimeout(_ keys: [String]) -> ResOrTimeout<[String: AnyObject]> {
         var raw: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
-              let values = raw.map({ $0 as [AnyObject] }), values.count == keys.count
-        else { return [:] }
+        let error = AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+        if error == .cannotComplete { return .timeout }
+        guard error == .success, let values = raw.map({ $0 as [AnyObject] }), values.count == keys.count else { return .res(nil) }
         var result: [String: AnyObject] = [:]
         for (key, value) in zip(keys, values) where !isMissingAxValue(value) {
             result[key] = value
         }
-        return result
+        return .res(result)
     }
 
     func getFrame() -> Rect? {
@@ -76,16 +78,22 @@ extension [String: AnyObject] {
 struct AxAttributeSnapshot: AxUiElementMock {
     private let element: AXUIElement
     private let keys: Set<String>
-    private let values: [String: AnyObject]
+    private let values: ResOrTimeout<[String: AnyObject]>
 
     init(_ element: AXUIElement, _ keys: [String]) {
         self.element = element
         self.keys = Set(keys)
-        self.values = element.getMultiple(keys)
+        self.values = element.getMultipleOrTimeout(keys)
     }
 
-    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? {
-        keys.contains(attr.key) ? values[attr.key].flatMap(attr.getter) : element.get(attr)
+    func get<Attr: ReadableAttr>(_ attr: Attr) -> Attr.T? { getOrTimeout(attr).valueOrNil }
+
+    func getOrTimeout<Attr: ReadableAttr>(_ attr: Attr) -> ResOrTimeout<Attr.T> {
+        guard keys.contains(attr.key) else { return element.getOrTimeout(attr) }
+        return switch values {
+            case .res(let values): .res(values?[attr.key].flatMap(attr.getter))
+            case .timeout: .timeout
+        }
     }
 
     func containingWindowId() -> CGWindowID? { element.containingWindowId() }
