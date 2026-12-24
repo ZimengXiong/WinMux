@@ -8,6 +8,7 @@ private struct MonitorImpl {
     let rect: Rect
     let visibleRect: Rect
     let isMain: Bool
+    let displayUuid: String?
 }
 
 extension MonitorImpl: Monitor {
@@ -25,6 +26,11 @@ protocol Monitor: WinMuxAny {
     var width: CGFloat { get }
     var height: CGFloat { get }
     var isMain: Bool { get }
+    var displayUuid: String? { get }
+}
+
+extension Monitor {
+    var displayUuid: String? { nil }
 }
 
 final class LazyMonitor: Monitor {
@@ -34,6 +40,7 @@ final class LazyMonitor: Monitor {
     let width: CGFloat
     let height: CGFloat
     let isMain: Bool
+    let displayUuid: String?
     private var _rect: Rect?
     private var _visibleRect: Rect?
 
@@ -44,6 +51,7 @@ final class LazyMonitor: Monitor {
         self.height = screen.frame.height // Don't call rect because it would cause recursion during mainMonitor init
         self.screen = screen
         self.isMain = isMain
+        self.displayUuid = screen.displayUuid
     }
 
     var rect: Rect {
@@ -64,6 +72,11 @@ extension NSScreen {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID(truncating: $0) }
     }
 
+    fileprivate var displayUuid: String? {
+        guard let displayId, let uuid = CGDisplayCreateUUIDFromDisplayID(displayId)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
     fileprivate func toMonitor(monitorAppKitNsScreenScreensId: Int) -> Monitor {
         MonitorImpl(
             monitorAppKitNsScreenScreensId: monitorAppKitNsScreenScreensId,
@@ -71,6 +84,7 @@ extension NSScreen {
             rect: rect,
             visibleRect: visibleRect,
             isMain: isMainScreen,
+            displayUuid: displayUuid,
         )
     }
 
@@ -97,6 +111,7 @@ private let testMonitor = MonitorImpl(
     rect: testMonitorRect,
     visibleRect: testMonitorRect,
     isMain: true,
+    displayUuid: nil,
 )
 nonisolated(unsafe) private var monitorsOverrideForTests: [Monitor]? = nil
 
@@ -110,11 +125,17 @@ var mainMonitor: Monitor {
         return monitor
     }
     if isUnitTest { return testMonitor }
+    guard Thread.isMainThread else { return computeMainMonitor() ?? testMonitor }
+    refreshMonitorCachesIfNeeded()
+    return mainMonitorCache ?? testMonitor
+}
+
+private func computeMainMonitor() -> LazyMonitor? {
     let screens = NSScreen.screens
     // Fallback: If main screen can't be found (e.g., during display reconfiguration),
     // return screens.first or testMonitor to avoid crash
     let screen = screens.withIndex.singleOrNil(where: \.value.isMainScreen) ?? screens.first.map { (0, $0) }
-    guard let screen else { return testMonitor }
+    guard let screen else { return nil }
     return LazyMonitor(monitorAppKitNsScreenScreensId: screen.index + 1, isMain: true, screen.value)
 }
 
@@ -122,9 +143,54 @@ var mainMonitor: Monitor {
 // `sortedMonitors` are hit on every focus change, layout pass, and pointer event. Cache the
 // result and invalidate when macOS reports a screen configuration change. Main-thread only:
 // NSScreen must be accessed from the main thread anyway, so off-main callers compute fresh.
+nonisolated(unsafe) private var mainMonitorCache: Monitor? = nil
 nonisolated(unsafe) private var monitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var sortedMonitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var monitorsCacheObserver: NSObjectProtocol? = nil
+nonisolated(unsafe) private var areMonitorCachesStale = true
+nonisolated(unsafe) private(set) var isMonitorTopologyFrozen = false
+
+func invalidateMonitorCaches() {
+    areMonitorCachesStale = true
+}
+
+@MainActor
+func freezeMonitorTopology() {
+    refreshMonitorCachesIfNeeded()
+    isMonitorTopologyFrozen = true
+}
+
+@MainActor
+func unfreezeMonitorTopology() {
+    isMonitorTopologyFrozen = false
+    invalidateMonitorCaches()
+}
+
+var isMonitorTopologyCurrent: Bool {
+    if isUnitTest { return true }
+    guard Thread.isMainThread else { return !NSScreen.screens.isEmpty }
+    refreshMonitorCachesIfNeeded()
+    return !areMonitorCachesStale
+}
+
+private func refreshMonitorCachesIfNeeded() {
+    if monitorsCacheObserver == nil {
+        monitorsCacheObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main,
+        ) { _ in
+            invalidateMonitorCaches()
+        }
+    }
+    guard areMonitorCachesStale, !isMonitorTopologyFrozen || mainMonitorCache == nil else { return }
+    guard let main = computeMainMonitor() else { return }
+    areMonitorCachesStale = false
+    mainMonitorCache = main
+    _ = (main.rect, main.visibleRect)
+    monitorsCache = computeMonitors()
+    sortedMonitorsCache = nil
+}
 
 private func computeMonitors() -> [Monitor] {
     let screens = NSScreen.screens
@@ -140,23 +206,12 @@ var monitors: [Monitor] {
     }
     if isUnitTest { return [mainMonitor] }
     guard Thread.isMainThread else { return computeMonitors() }
-    if monitorsCacheObserver == nil {
-        monitorsCacheObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main,
-        ) { _ in
-            monitorsCache = nil
-            sortedMonitorsCache = nil
-        }
-    }
-    if let cached = monitorsCache { return cached }
-    let computed = computeMonitors()
-    monitorsCache = computed
-    return computed
+    refreshMonitorCachesIfNeeded()
+    return monitorsCache ?? [mainMonitor]
 }
 
 var sortedMonitors: [Monitor] {
+    let monitors = monitors
     if Thread.isMainThread, !isUnitTest, let cached = sortedMonitorsCache { return cached }
     let sorted = monitors.sorted {
         if $0.rect.minX != $1.rect.minX {

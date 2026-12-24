@@ -208,12 +208,15 @@ private func deleteWorkspaceProjectMovingWindowsToFallback(_ projectId: Workspac
     }
 
     for workspace in Workspace.all.filter({ $0.projectId == projectId }) {
-        let fallback = workspaceFallbackForDeletion(
-            excluding: workspace,
-            projectId: fallbackId,
-            monitor: workspace.workspaceMonitor,
-        )
-        moveWorkspaceContents(from: workspace, to: fallback)
+        if workspaceHasLifecycleWindows(workspace) {
+            let fallback = workspaceFallbackForDeletion(
+                excluding: workspace,
+                projectId: fallbackId,
+                monitor: workspace.workspaceMonitor,
+            )
+            moveWorkspaceContents(from: workspace, to: fallback)
+        }
+        clearWorkspaceSidebarLabelIfNeeded(workspace.name)
         removeWorkspaceFromRegistry(workspace)
     }
 
@@ -241,25 +244,7 @@ private func closeWindowsAndDeleteWorkspaceProject(_ projectId: WorkspaceProject
         }
     }
 
-    let fallbackId = workspaceProjectFallbackForDeletion(excluding: projectId)
-    let viewportsShowingDeletedProject = winMuxWorkspaceState.monitorViewportsById.values.compactMap { viewport -> MonitorViewportId? in
-        guard let activeWorkspaceId = viewport.activeWorkspaceId,
-              winMuxWorkspaceState.workspaceById[activeWorkspaceId]?.projectId == projectId
-        else { return nil }
-        return viewport.id
-    }
-    for viewportId in viewportsShowingDeletedProject {
-        _ = switchWorkspaceProject(fallbackId, on: viewportId.topLeftCorner.monitorApproximation)
-    }
-
-    for workspace in Workspace.all.filter({ $0.projectId == projectId }) {
-        removeWorkspaceFromRegistry(workspace)
-    }
-
-    winMuxWorkspaceState.projectsById.removeValue(forKey: projectId)
-    try clearWorkspaceSidebarProjectMetadata(projectId)
-    ensureVisibleActiveProjectWorkspaces()
-    checkWorkspaceHierarchyInvariants()
+    try deleteWorkspaceProjectMovingWindowsToFallback(projectId)
 }
 
 @MainActor

@@ -309,14 +309,14 @@ final class TreeNodeTest: XCTestCase {
         XCTAssertEqual(workspaceDisplayName("__sidebar_draft_workspace_1"), "Workspace 1")
     }
 
-    func testReconcileWorkspaceStateClearsCollectedWorkspaceLabel() {
+    func testReconcileWorkspaceStateKeepsCollectedWorkspaceLabel() {
         config.workspaceSidebar.workspaceLabels["ghost"] = "Ghost Name"
         _ = Workspace.get(byName: "ghost")
 
         Workspace.reconcileWorkspaceState()
 
-        XCTAssertNil(config.workspaceSidebar.workspaceLabels["ghost"])
-        XCTAssertEqual(workspaceDisplayName("ghost"), "ghost")
+        XCTAssertEqual(config.workspaceSidebar.workspaceLabels["ghost"], "Ghost Name")
+        XCTAssertEqual(workspaceDisplayName("ghost"), "Ghost Name")
     }
 
     func testReconcileWorkspaceStateClearsOrphanedDraftWorkspaceLabel() {
@@ -328,13 +328,13 @@ final class TreeNodeTest: XCTestCase {
         XCTAssertEqual(workspaceDisplayName("__sidebar_draft_workspace_7"), "Workspace 7")
     }
 
-    func testReconcileWorkspaceStateClearsOrphanedWorkspaceLabel() {
+    func testReconcileWorkspaceStateKeepsLabelOfNotYetCreatedWorkspace() {
         config.workspaceSidebar.workspaceLabels["ghost"] = "Ghost Name"
 
         Workspace.reconcileWorkspaceState()
 
-        XCTAssertNil(config.workspaceSidebar.workspaceLabels["ghost"])
-        XCTAssertEqual(workspaceDisplayName("ghost"), "ghost")
+        XCTAssertEqual(config.workspaceSidebar.workspaceLabels["ghost"], "Ghost Name")
+        XCTAssertEqual(workspaceDisplayName("ghost"), "Ghost Name")
         XCTAssertNil(Workspace.existing(byName: "Ghost Name"))
     }
 

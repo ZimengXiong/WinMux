@@ -30,14 +30,11 @@ final class MacWindow: Window {
         }
         let rect = try await macApp.getAxRect(windowId)
         let returnWorkspace = isStartup ? nil : newWindowReturnWorkspace(appPid: macApp.pid)
-        let data = try await unbindAndGetBindingDataForNewWindow(
-            windowId,
-            macApp,
-            isStartup
-                ? (rect?.center.monitorApproximation ?? mainMonitor).activeWorkspace
-                : returnWorkspace ?? focus.workspace,
-            window: nil,
-        )
+        let requestedWorkspace = isStartup
+            ? (rect?.center.monitorApproximation ?? mainMonitor).activeWorkspace
+            : returnWorkspace ?? focus.workspace
+        let requestedData = try await unbindAndGetBindingDataForNewWindow(windowId, macApp, requestedWorkspace, window: nil)
+        let data = bindingDataOnLiveWorkspace(requestedData, requestedWorkspace: requestedWorkspace)
         if returnWorkspace != nil, data.parent.nodeWorkspace == returnWorkspace {
             consumeNewWindowReturnWorkspace() // popups don't take the slot
         }
@@ -97,46 +94,7 @@ final class MacWindow: Window {
             return
         }
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
-        let parent = unbindFromParent().parent
-        let deadWindowWorkspace = parent.nodeWorkspace
-        let currentFocus = focus
-        let previousFocus = prevFocus
-        let previousPreviousFocus = prevPrevFocus
-        let refreshSnapshot = refreshSessionFocusSnapshot
-        let refreshSnapshotCloseFallback = refreshSnapshot?.fallbackWhenFocusedWindowCloses?.liveOrNil
-        let refreshSnapshotPreviousFocus = refreshSessionFocusSnapshot?.prevFocus?.liveOrNil
-        let refreshSnapshotPreviousPreviousFocus = refreshSessionFocusSnapshot?.prevPrevFocus?.liveOrNil
-        debugFocusLog(
-            "MacWindow.garbageCollect closing=\(windowId) currentFocus=\(debugDescribe(currentFocus)) prev=\(debugDescribe(previousFocus)) prevPrev=\(debugDescribe(previousPreviousFocus)) snapshot=\(debugDescribe(refreshSnapshot))"
-        )
-        // Snapshot focus, not live focus: `unbindFromParent()` above already dropped this window
-        // out of `focus`. Outside a refresh session there is no snapshot and the live value can
-        // no longer name the closing window, which leaves focus where it is -- the safe direction.
-        let focusedWindowIdBeforeClosure = refreshSnapshot?.focus.windowId ?? currentFocus.windowOrNil?.windowId
-        if let replacementFocus = focusAfterWindowClosure(
-            closingWindow: self,
-            focusedWindowIdBeforeClosure: focusedWindowIdBeforeClosure,
-            deadWindowWorkspace: deadWindowWorkspace,
-            currentFocus: currentFocus,
-            previousFocus: previousFocus,
-            previousPreviousFocus: previousPreviousFocus,
-            refreshSnapshotCloseFallback: refreshSnapshotCloseFallback,
-            refreshSnapshotPreviousFocus: refreshSnapshotPreviousFocus,
-            refreshSnapshotPreviousPreviousFocus: refreshSnapshotPreviousPreviousFocus,
-            previousFocusedWorkspace: prevFocusedWorkspace,
-            previousFocusedWorkspaceDate: prevFocusedWorkspaceDate,
-        ) {
-            switch parent.cases {
-                case .tilingContainer, .workspace, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    debugFocusLog("MacWindow.garbageCollect replacement closing=\(windowId) replacement=\(debugDescribe(replacementFocus))")
-                    _ = setFocus(to: replacementFocus)
-                    if replacementFocus.windowOrNil != currentFocus.windowOrNil {
-                        replacementFocus.windowOrNil?.nativeFocus()
-                    }
-                case .macosPopupWindowsContainer, .macosMinimizedWindowsContainer:
-                    break // Don't switch back on popup destruction
-            }
-        }
+        unbindAndRestoreFocusAfterClosure()
     }
 
     @MainActor override var title: String { get async throws { try await macApp.getAxTitle(windowId) ?? "" } }
@@ -170,7 +128,7 @@ final class MacWindow: Window {
     // todo it's part of the window layout and should be moved to layoutRecursive.swift
     @MainActor
     func hideInCorner(_ corner: OptimalHideCorner, force: Bool = false) async throws {
-        guard let nodeMonitor else { return }
+        guard isMonitorTopologyCurrent, let nodeMonitor else { return }
         if !force, isHiddenInCorner, hiddenInCorner?.corner == corner,
            hiddenInCorner?.monitorVisibleRect == nodeMonitor.visibleRect
         {
@@ -178,9 +136,13 @@ final class MacWindow: Window {
         }
         // Don't accidentally override prevUnhiddenEmulationPosition in case of subsequent `hideInCorner` calls
         if !isHiddenInCorner {
-            guard let windowRect = try await getAxRect() else { return }
+            var windowRect = lastKnownActualRect
+            if isFloating {
+                windowRect = try await getAxRect()
+                if windowRect == nil { return }
+            }
             // Check for isHiddenInCorner for the second time because of the suspension point above
-            if !isHiddenInCorner {
+            if !isHiddenInCorner, let windowRect {
                 let topLeftCorner = windowRect.topLeftCorner
                 let monitorRect = windowRect.center.monitorApproximation.rect // Similar to layoutFloatingWindow. Non idempotent
                 let absolutePoint = topLeftCorner - monitorRect.topLeftCorner
@@ -191,7 +153,9 @@ final class MacWindow: Window {
         let p: CGPoint
         switch corner {
             case .bottomLeftCorner:
-                guard let s = try await getAxSize() else { fallthrough }
+                var size = lastKnownActualRect?.size
+                if size == nil { size = try await getAxSize() }
+                guard let s = size else { fallthrough }
                 // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/WinMux/issues/527
                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                 let onePixelOffset = macApp.appId == .zoom ? .zero : CGPoint(x: 1, y: -1)
@@ -208,16 +172,20 @@ final class MacWindow: Window {
 
     @MainActor
     func unhideFromCorner() {
-        guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
+        guard isHiddenInCorner, isMonitorTopologyCurrent else { return }
         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
         guard let parent else { return }
 
         func restoreToSavedWorkspacePosition() {
             let workspaceRect = nodeWorkspace.workspaceMonitor.rect
-            var newX = workspaceRect.topLeftX + workspaceRect.width * prevUnhiddenProportionalPositionInsideWorkspaceRect.x
-            var newY = workspaceRect.topLeftY + workspaceRect.height * prevUnhiddenProportionalPositionInsideWorkspaceRect.y
             let windowWidth = lastKnownActualRect?.width ?? lastFloatingSize?.width ?? 0
             let windowHeight = lastKnownActualRect?.height ?? lastFloatingSize?.height ?? 0
+            let proportionalPosition = prevUnhiddenProportionalPositionInsideWorkspaceRect ?? CGPoint(
+                x: (1 - windowWidth / workspaceRect.width) / 2,
+                y: (1 - windowHeight / workspaceRect.height) / 2,
+            )
+            var newX = workspaceRect.topLeftX + workspaceRect.width * proportionalPosition.x
+            var newY = workspaceRect.topLeftY + workspaceRect.height * proportionalPosition.y
             newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
             newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
             setAxFrame(CGPoint(x: newX, y: newY), nil)
@@ -237,7 +205,7 @@ final class MacWindow: Window {
     }
 
     override var isHiddenInCorner: Bool {
-        prevUnhiddenProportionalPositionInsideWorkspaceRect != nil
+        hiddenInCorner != nil
     }
 
     override func getAxSize() async throws -> CGSize? {
@@ -245,6 +213,7 @@ final class MacWindow: Window {
     }
 
     override func setAxFrame(_ topLeft: CGPoint?, _ size: CGSize?) {
+        guard isMonitorTopologyCurrent else { return }
         macApp.setAxFrame(windowId, topLeft, size)
     }
 
@@ -262,4 +231,57 @@ final class MacWindow: Window {
         }
         return rect
     }
+}
+
+extension Window {
+    @MainActor
+    func unbindAndRestoreFocusAfterClosure() {
+        let parent = unbindFromParent().parent
+        let deadWindowWorkspace = parent.nodeWorkspace
+        let currentFocus = focus
+        let previousFocus = prevFocus
+        let previousPreviousFocus = prevPrevFocus
+        let refreshSnapshot = refreshSessionFocusSnapshot
+        let refreshSnapshotCloseFallback = refreshSnapshot?.fallbackWhenFocusedWindowCloses?.liveOrNil
+        let refreshSnapshotPreviousFocus = refreshSessionFocusSnapshot?.prevFocus?.liveOrNil
+        let refreshSnapshotPreviousPreviousFocus = refreshSessionFocusSnapshot?.prevPrevFocus?.liveOrNil
+        debugFocusLog(
+            "MacWindow.garbageCollect closing=\(windowId) currentFocus=\(debugDescribe(currentFocus)) prev=\(debugDescribe(previousFocus)) prevPrev=\(debugDescribe(previousPreviousFocus)) snapshot=\(debugDescribe(refreshSnapshot))"
+        )
+        let focusedWindowIdBeforeClosure = refreshSnapshot?.focus.windowId ?? currentFocus.windowOrNil?.windowId
+        if let replacementFocus = focusAfterWindowClosure(
+            closingWindow: self,
+            focusedWindowIdBeforeClosure: focusedWindowIdBeforeClosure,
+            deadWindowWorkspace: deadWindowWorkspace,
+            currentFocus: currentFocus,
+            previousFocus: previousFocus,
+            previousPreviousFocus: previousPreviousFocus,
+            refreshSnapshotCloseFallback: refreshSnapshotCloseFallback,
+            refreshSnapshotPreviousFocus: refreshSnapshotPreviousFocus,
+            refreshSnapshotPreviousPreviousFocus: refreshSnapshotPreviousPreviousFocus,
+            previousFocusedWorkspace: prevFocusedWorkspace,
+            previousFocusedWorkspaceDate: prevFocusedWorkspaceDate,
+        ) {
+            switch parent.cases {
+                case .tilingContainer, .workspace, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
+                    debugFocusLog("MacWindow.garbageCollect replacement closing=\(windowId) replacement=\(debugDescribe(replacementFocus))")
+                    _ = setFocus(to: replacementFocus)
+                    if replacementFocus.windowOrNil != currentFocus.windowOrNil {
+                        replacementFocus.windowOrNil?.nativeFocus()
+                    }
+                case .macosPopupWindowsContainer, .macosMinimizedWindowsContainer:
+                    break
+            }
+        }
+    }
+}
+
+@MainActor
+func bindingDataOnLiveWorkspace(_ data: BindingData, requestedWorkspace: Workspace) -> BindingData {
+    if winMuxWorkspaceState.workspaceById[requestedWorkspace.id] === requestedWorkspace { return data }
+    if data.parent is MacosPopupWindowsContainer { return data }
+    let liveWorkspace = Workspace.existing(byName: requestedWorkspace.name) ?? focus.workspace
+    return data.parent is Workspace
+        ? BindingData(parent: liveWorkspace, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        : bindingDataForNewRegularWindow(liveWorkspace, window: nil)
 }

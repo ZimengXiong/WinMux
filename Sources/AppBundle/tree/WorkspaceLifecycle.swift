@@ -69,6 +69,7 @@ func deleteWorkspace(_ workspace: Workspace) throws {
     if focus.workspace == workspace {
         _ = setFocus(to: fallback.toLiveFocus())
     }
+    clearWorkspaceSidebarLabelIfNeeded(workspace.name)
     removeWorkspaceFromRegistry(workspace)
     checkWorkspaceHierarchyInvariants()
 }
@@ -150,7 +151,6 @@ func moveWorkspaceContents(from source: Workspace, to target: Workspace) {
 
 @MainActor
 func removeWorkspaceFromRegistry(_ workspace: Workspace) {
-    clearWorkspaceSidebarLabelIfNeeded(workspace.name)
     _ = winMuxWorkspaceState.removeWorkspace(workspace)
 }
 
@@ -276,27 +276,41 @@ func availablePreferredWorkspace(projectId: WorkspaceProjectId, monitor: Monitor
 @MainActor
 func workspaceIsAvailableForMonitor(_ workspace: Workspace, monitor: Monitor) -> Bool {
     isValidAssignment(workspace: workspace, screen: monitor.rect.topLeftCorner) &&
-        (!workspace.isVisible || workspace.workspaceMonitor.rect.topLeftCorner == monitor.rect.topLeftCorner)
+        !winMuxWorkspaceState.isWorkspaceActive(workspace.id, outside: MonitorViewportId(monitor))
 }
 
 @MainActor
 func repairInvalidVisibleWorkspaceAssignments() {
-    let invalidVisibleWorkspaces = winMuxWorkspaceState.monitorViewportsById.compactMap { viewportId, viewport -> Workspace? in
-        guard let workspaceId = viewport.activeWorkspaceId,
-              let workspace = winMuxWorkspaceState.workspaceById[workspaceId],
-              !isValidAssignment(workspace: workspace, screen: viewportId.topLeftCorner)
-        else {
-            return nil
-        }
-        return workspace
-    }
+    moveViewportsWithTheirDisplays()
+    let displacedWorkspaces = clearInvalidVisibleWorkspaceAssignments()
+    let liveViewportIds = Set(monitors.map(MonitorViewportId.init))
 
-    for workspace in invalidVisibleWorkspaces {
-        if let forceAssignedMonitor = workspace.forceAssignedMonitor {
-            _ = activateWorkspaceOnMonitorPreservingSourceViewport(workspace, targetMonitor: forceAssignedMonitor)
+    for (viewportId, workspace) in displacedWorkspaces {
+        guard let targetMonitor = workspace.forceAssignedMonitor else { continue }
+        if liveViewportIds.contains(viewportId) || winMuxWorkspaceState.visibleWorkspace(for: targetMonitor) == nil {
+            _ = targetMonitor.setActiveWorkspace(workspace)
         }
     }
 
+    for (viewportId, workspace) in displacedWorkspaces {
+        guard let monitor = monitors.first(where: { MonitorViewportId($0) == viewportId }),
+              winMuxWorkspaceState.visibleWorkspace(for: monitor) == nil
+        else { continue }
+        let fallback = getOrCreateMonitorViewportFallbackWorkspace(
+            projectId: workspace.projectId,
+            for: monitor,
+            excluding: workspace,
+        )
+        check(
+            monitor.setActiveWorkspace(fallback),
+            "Can't activate fallback workspace '\(fallback.name)' on display viewport '\(viewportId)'",
+        )
+    }
+}
+
+@MainActor
+private func clearInvalidVisibleWorkspaceAssignments() -> [(viewportId: MonitorViewportId, workspace: Workspace)] {
+    var displacedWorkspaces: [(viewportId: MonitorViewportId, workspace: Workspace)] = []
     for (viewportId, viewport) in winMuxWorkspaceState.monitorViewportsById {
         guard let workspaceId = viewport.activeWorkspaceId,
               let workspace = winMuxWorkspaceState.workspaceById[workspaceId],
@@ -310,5 +324,10 @@ func repairInvalidVisibleWorkspaceAssignments() {
             viewport.previousWorkspaceId = nil
         }
         winMuxWorkspaceState.monitorViewportsById[viewportId] = viewport
+        displacedWorkspaces.append((viewportId, workspace))
+    }
+    return displacedWorkspaces.sorted {
+        let (lhs, rhs) = ($0.viewportId.topLeftCorner, $1.viewportId.topLeftCorner)
+        return lhs.x != rhs.x ? lhs.x < rhs.x : lhs.y < rhs.y
     }
 }

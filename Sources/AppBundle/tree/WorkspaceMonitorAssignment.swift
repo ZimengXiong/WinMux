@@ -8,17 +8,23 @@ extension Monitor {
             return existing
         }
         rearrangeWorkspacesOnMonitors()
-        return self.activeWorkspace
+        if let existing = winMuxWorkspaceState.visibleWorkspace(for: self) {
+            return existing
+        }
+        let nearestMonitor = rect.center.monitorApproximation
+        return winMuxWorkspaceState.visibleWorkspace(for: nearestMonitor)
+            ?? getOrCreateMonitorViewportFallbackWorkspace(for: nearestMonitor)
     }
 
     @MainActor
-    func setActiveWorkspace(_ workspace: Workspace) -> Bool {
-        rect.topLeftCorner.setActiveWorkspace(workspace)
+    func setActiveWorkspace(_ workspace: Workspace, rememberMonitor: Bool = false) -> Bool {
+        rect.topLeftCorner.setActiveWorkspace(workspace, rememberMonitor: rememberMonitor)
     }
 }
 
 @MainActor
-func activateWorkspaceOnMonitorPreservingSourceViewport(_ workspace: Workspace, targetMonitor: Monitor) -> Bool {
+func activateWorkspaceOnMonitorPreservingSourceViewport(_ workspace: Workspace, targetMonitor: Monitor, rememberMonitor: Bool = false) -> Bool {
+    guard isValidAssignment(workspace: workspace, screen: targetMonitor.rect.topLeftCorner) else { return false }
     let sourceMonitor = workspace.isVisible ? workspace.workspaceMonitor : nil
     let sourceProjectId = workspace.projectId
     if let sourceMonitor,
@@ -34,7 +40,7 @@ func activateWorkspaceOnMonitorPreservingSourceViewport(_ workspace: Workspace, 
             "Generated incompatible fallback workspace (\(fallbackWorkspace)) for the monitor (\(sourceMonitor))",
         )
     }
-    guard targetMonitor.setActiveWorkspace(workspace) else { return false }
+    guard targetMonitor.setActiveWorkspace(workspace, rememberMonitor: rememberMonitor) else { return false }
     return true
 }
 
@@ -44,7 +50,7 @@ func overrideWorkspaceOnMonitorBySwappingActiveViewports(_ workspace: Workspace,
         return false
     }
     guard workspace.isVisible else {
-        return targetMonitor.setActiveWorkspace(workspace)
+        return targetMonitor.setActiveWorkspace(workspace, rememberMonitor: true)
     }
 
     let sourceMonitor = workspace.workspaceMonitor
@@ -58,12 +64,12 @@ func overrideWorkspaceOnMonitorBySwappingActiveViewports(_ workspace: Workspace,
         targetMonitor: targetMonitor,
     )
     if let sourceReplacement {
-        _ = winMuxWorkspaceState.setActiveWorkspace(sourceReplacement, on: MonitorViewportId(sourceMonitor))
+        _ = winMuxWorkspaceState.setActiveWorkspace(sourceReplacement, on: MonitorViewportId(sourceMonitor), rememberMonitor: true)
     } else {
         let fallback = createBlankWorkspace(projectId: workspace.projectId, monitor: sourceMonitor)
         _ = winMuxWorkspaceState.setActiveWorkspace(fallback, on: MonitorViewportId(sourceMonitor))
     }
-    _ = winMuxWorkspaceState.setActiveWorkspace(workspace, on: MonitorViewportId(targetMonitor))
+    _ = winMuxWorkspaceState.setActiveWorkspace(workspace, on: MonitorViewportId(targetMonitor), rememberMonitor: true)
     checkWorkspaceHierarchyInvariants()
     return true
 }
@@ -98,7 +104,7 @@ func gcMonitors() {
 
 extension CGPoint {
     @MainActor
-    func setActiveWorkspace(_ workspace: Workspace) -> Bool {
+    func setActiveWorkspace(_ workspace: Workspace, rememberMonitor: Bool = false) -> Bool {
         if !isValidAssignment(workspace: workspace, screen: self) {
             return false
         }
@@ -106,7 +112,9 @@ extension CGPoint {
         guard !winMuxWorkspaceState.isWorkspaceActive(workspace.id, outside: viewportId) else {
             return false
         }
-        _ = winMuxWorkspaceState.setActiveWorkspace(workspace, on: viewportId)
+        guard winMuxWorkspaceState.setActiveWorkspace(workspace, on: viewportId, rememberMonitor: rememberMonitor) else {
+            return false
+        }
         checkWorkspaceHierarchyInvariants()
         return true
     }
@@ -142,8 +150,87 @@ func checkWorkspaceHierarchyInvariants(requireActiveMonitorViewports: Bool = fal
     }
 }
 
+struct DisplayMemory {
+    struct PreferredDisplay {
+        let point: CGPoint
+        let displayUuid: String
+    }
+
+    var viewportIdByDisplay: [String: MonitorViewportId] = [:]
+    var detachedViewportByDisplay: [String: MonitorViewport] = [:]
+    var preferredDisplayByWorkspace: [WorkspaceId: PreferredDisplay] = [:]
+}
+
+@MainActor
+func moveViewportsWithTheirDisplays() {
+    var memory = winMuxWorkspaceState.displayMemory
+    let previousIds = memory.viewportIdByDisplay
+    let currentIds = Dictionary(
+        monitors.compactMap { monitor in monitor.displayUuid.map { ($0, MonitorViewportId(monitor)) } },
+        uniquingKeysWith: { first, _ in first },
+    )
+    if currentIds == previousIds { return }
+    memory.viewportIdByDisplay = currentIds
+    memory.preferredDisplayByWorkspace = movePreferredMonitorPoints(
+        memory.preferredDisplayByWorkspace,
+        previousIds: previousIds,
+        currentIds: currentIds,
+    )
+
+    let oldViewports = winMuxWorkspaceState.monitorViewportsById
+    var viewports = oldViewports
+    for (display, viewportId) in previousIds {
+        if currentIds[display] == nil {
+            memory.detachedViewportByDisplay[display] = oldViewports[viewportId]
+        } else {
+            viewports[viewportId] = nil
+        }
+    }
+    for (display, viewportId) in currentIds {
+        guard let previousId = previousIds[display], let viewport = oldViewports[previousId] else { continue }
+        viewports[viewportId] = viewport.moved(to: viewportId)
+    }
+    for (display, viewportId) in currentIds.sorted(by: { $0.key < $1.key }) where previousIds[display] == nil {
+        guard let viewport = memory.detachedViewportByDisplay.removeValue(forKey: display),
+              let workspaceId = viewport.activeWorkspaceId,
+              let workspace = winMuxWorkspaceState.workspaceById[workspaceId],
+              isValidAssignment(workspace: workspace, screen: viewportId.topLeftCorner),
+              !viewports.contains(where: { $0.key != viewportId && $0.value.activeWorkspaceId == workspaceId })
+        else { continue }
+        viewports[viewportId] = viewport.moved(to: viewportId)
+    }
+    winMuxWorkspaceState.monitorViewportsById = viewports
+    winMuxWorkspaceState.displayMemory = memory
+}
+
+@MainActor
+private func movePreferredMonitorPoints(
+    _ preferredDisplays: [WorkspaceId: DisplayMemory.PreferredDisplay],
+    previousIds: [String: MonitorViewportId],
+    currentIds: [String: MonitorViewportId],
+) -> [WorkspaceId: DisplayMemory.PreferredDisplay] {
+    let previousDisplayById = Dictionary(
+        previousIds.map { ($0.value, $0.key) },
+        uniquingKeysWith: { first, _ in first },
+    )
+    var result: [WorkspaceId: DisplayMemory.PreferredDisplay] = [:]
+    for workspace in Workspace.all {
+        guard let point = workspace.preferredMonitorPoint else { continue }
+        let remembered = preferredDisplays[workspace.id]
+        guard let display = remembered?.point == point
+            ? remembered?.displayUuid
+            : previousDisplayById[MonitorViewportId(topLeftCorner: point)]
+        else { continue }
+        let newPoint = currentIds[display]?.topLeftCorner ?? point
+        workspace.preferredMonitorPoint = newPoint
+        result[workspace.id] = DisplayMemory.PreferredDisplay(point: newPoint, displayUuid: display)
+    }
+    return result
+}
+
 @MainActor
 func rearrangeWorkspacesOnMonitors() {
+    moveViewportsWithTheirDisplays()
     let oldViewportsById = winMuxWorkspaceState.monitorViewportsById
     let currentMonitorIds = Set(monitors.map(MonitorViewportId.init))
     let activeViewportIds = Set(oldViewportsById.compactMap { viewportId, viewport -> MonitorViewportId? in
@@ -185,12 +272,8 @@ func rearrangeWorkspacesOnMonitors() {
         let mappedOldMonitor = newMonitorToOldMonitorMapping[newMonitor]
         let preservedViewport = mappedOldMonitor.flatMap { oldViewportsById[$0] } ?? oldViewportsById[newMonitor]
         if var preservedViewport {
-            preservedViewport = MonitorViewport(
-                id: newMonitor,
-                activeWorkspaceId: nil,
-                previousWorkspaceId: preservedViewport.previousWorkspaceId,
-                lastActiveWorkspaceByProject: preservedViewport.lastActiveWorkspaceByProject,
-            )
+            preservedViewport = preservedViewport.moved(to: newMonitor)
+            preservedViewport.activeWorkspaceId = nil
             winMuxWorkspaceState.monitorViewportsById[newMonitor] = preservedViewport
         }
         let existingVisibleWorkspace = mappedOldMonitor
