@@ -57,6 +57,15 @@ private let winmuxNewIssueURL = "https://github.com/zimengxiong/winmux/issues/ne
     }
 }
 
+@MainActor
+public final class WinMuxAppDelegate: NSObject, NSApplicationDelegate {
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard TrayMenuModel.shared.setIfChanged(\.isMenuBarIconVisible, true) else { return true }
+        ShortcutSettingsModel.shared.requestWindowOpen()
+        return false
+    }
+}
+
 @MainActor @ViewBuilder
 func openConfigButton(showShortcutGroup: Bool = false) -> some View {
     let button = Button("Open config") {
