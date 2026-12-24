@@ -231,7 +231,6 @@ func runRefreshSessionBlocking(
                         }
                     }
                 }
-                updateTrayText()
                 await updateWorkspaceSidebarModel()
                 SecureInputPanel.shared.refresh()
                 await updateWindowTabModel()
@@ -290,7 +289,6 @@ func runLightSession<T>(
                 if focusBefore != focusAfter && focus.windowOrNil == focusAfter {
                     focusAfter?.nativeFocus() // syncFocusToMacOs
                 }
-                updateTrayText()
                 await updateWorkspaceSidebarModel()
                 SecureInputPanel.shared.refresh()
                 await updateWindowTabModel()

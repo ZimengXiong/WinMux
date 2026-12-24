@@ -53,5 +53,3 @@ extension ObservableObject {
         return false
     }
 }
-
-@MainActor func updateTrayText() {}
