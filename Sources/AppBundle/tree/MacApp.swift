@@ -270,6 +270,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    func restoreEnhancedUserInterface(_ pending: DispatchGroup) {
+        guard let thread else { return }
+        pending.enter()
+        thread.runInLoopAsync { [enhancedUserInterface] job in
+            enhancedUserInterface.restore()
+            pending.leave()
+        }
+    }
+
     func getAxWindowsCount() async throws -> Int? {
         try await thread?.runInLoop { [axApp] job in
             axApp.threadGuarded.get(Ax.windowsAttr)?.count
