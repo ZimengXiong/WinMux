@@ -29,7 +29,6 @@ func workspaceProjects() -> [WorkspaceProject] {
             name: displayName,
             order: project.order,
             workspaceOrder: project.workspaceOrder,
-            linkedViewportIds: project.linkedViewportIds,
         )
     }
 }

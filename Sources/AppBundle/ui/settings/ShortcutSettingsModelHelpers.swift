@@ -161,8 +161,10 @@ func inferWorkspaceShortcutState(
 
 @MainActor
 func shortcutSettingsWorkspaceNumbers() -> [String] {
+    let activeWorkspaces = userFacingWorkspaces(Workspace.all, focusedWorkspace: focus.workspace)
+        .filter { $0.projectId == activeWorkspaceProjectId(for: $0.workspaceMonitor) }
     let configuredNumbers = Set(Array(config.persistentWorkspaces).filter { workspaceKey(for: $0) != nil })
-        .union(TrayMenuModel.shared.workspaces.map(\.name).filter { workspaceKey(for: $0) != nil })
+        .union(activeWorkspaces.map(\.name).filter { workspaceKey(for: $0) != nil })
     let defaults = (1 ... 9).map(String.init)
     let merged = configuredNumbers.union(defaults)
     return merged.sorted { lhs, rhs in
