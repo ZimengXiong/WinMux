@@ -148,9 +148,29 @@ nonisolated(unsafe) private var monitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var sortedMonitorsCache: [Monitor]? = nil
 nonisolated(unsafe) private var monitorsCacheObserver: NSObjectProtocol? = nil
 nonisolated(unsafe) private var areMonitorCachesStale = true
+nonisolated(unsafe) private(set) var isMonitorTopologyFrozen = false
 
 func invalidateMonitorCaches() {
     areMonitorCachesStale = true
+}
+
+@MainActor
+func freezeMonitorTopology() {
+    refreshMonitorCachesIfNeeded()
+    isMonitorTopologyFrozen = true
+}
+
+@MainActor
+func unfreezeMonitorTopology() {
+    isMonitorTopologyFrozen = false
+    invalidateMonitorCaches()
+}
+
+var isMonitorTopologyCurrent: Bool {
+    if isUnitTest { return true }
+    guard Thread.isMainThread else { return !NSScreen.screens.isEmpty }
+    refreshMonitorCachesIfNeeded()
+    return !areMonitorCachesStale
 }
 
 private func refreshMonitorCachesIfNeeded() {
@@ -163,7 +183,8 @@ private func refreshMonitorCachesIfNeeded() {
             invalidateMonitorCaches()
         }
     }
-    guard areMonitorCachesStale, let main = computeMainMonitor() else { return }
+    guard areMonitorCachesStale, !isMonitorTopologyFrozen || mainMonitorCache == nil else { return }
+    guard let main = computeMainMonitor() else { return }
     areMonitorCachesStale = false
     mainMonitorCache = main
     _ = (main.rect, main.visibleRect)

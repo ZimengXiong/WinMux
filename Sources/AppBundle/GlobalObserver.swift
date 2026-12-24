@@ -15,6 +15,7 @@ enum GlobalObserver {
         }
         let notifName = notification.name.rawValue
         Task { @MainActor in
+            MonitorConfigurationObserver.shared.thawIfPossible()
             if !TrayMenuModel.shared.isEnabled { return }
             if notifName == NSWorkspace.didActivateApplicationNotification.rawValue {
                 scheduleRefreshSession(.globalObserver(notifName), optimisticallyPreLayoutWorkspaces: true)

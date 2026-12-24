@@ -128,7 +128,7 @@ final class MacWindow: Window {
     // todo it's part of the window layout and should be moved to layoutRecursive.swift
     @MainActor
     func hideInCorner(_ corner: OptimalHideCorner, force: Bool = false) async throws {
-        guard let nodeMonitor else { return }
+        guard isMonitorTopologyCurrent, let nodeMonitor else { return }
         if !force, isHiddenInCorner, hiddenInCorner?.corner == corner,
            hiddenInCorner?.monitorVisibleRect == nodeMonitor.visibleRect
         {
@@ -172,7 +172,7 @@ final class MacWindow: Window {
 
     @MainActor
     func unhideFromCorner() {
-        guard isHiddenInCorner else { return }
+        guard isHiddenInCorner, isMonitorTopologyCurrent else { return }
         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
         guard let parent else { return }
 
@@ -213,6 +213,7 @@ final class MacWindow: Window {
     }
 
     override func setAxFrame(_ topLeft: CGPoint?, _ size: CGSize?) {
+        guard isMonitorTopologyCurrent else { return }
         macApp.setAxFrame(windowId, topLeft, size)
     }
 
