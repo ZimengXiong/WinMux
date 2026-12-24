@@ -72,12 +72,12 @@ final class TestWindow: Window, CustomStringConvertible {
 
     @MainActor private(set) var nativeStateFetchCount = 0
 
-    @MainActor override var isMacosFullscreen: Bool {
+    @MainActor override var isMacosFullscreen: Bool? {
         get async throws {
             nativeStateFetchCount += 1
             let observed = nativeIsMacosFullscreen
             if let axFault {
-                return try await axFault(.fullscreen) == .answer && observed
+                return try await axFault(.fullscreen) == .answer ? observed : nil
             }
             return observed
         }

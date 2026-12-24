@@ -15,7 +15,7 @@ struct MacosNativeFullscreenCommand: Command {
         guard let window = target.windowOrNil else {
             return io.err(noWindowIsFocused)
         }
-        let prevState = try await window.isMacosFullscreen
+        let prevState = try await window.isMacosFullscreen ?? window.isInMacosFullscreenContainer
         let newState: Bool = switch args.toggle {
             case .on: true
             case .off: false

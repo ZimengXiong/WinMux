@@ -357,7 +357,10 @@ final class MacApp: AbstractApp {
 
     func isMacosNativeFullscreen(_ windowId: UInt32) async throws -> Bool? {
         try await withWindow(windowId) { window, job in
-            window.get(Ax.isFullscreenAttr)
+            switch window.getOrTimeout(Ax.isFullscreenAttr) {
+                case .res(let isFullscreen): isFullscreen ?? false
+                case .timeout: nil
+            }
         }
     }
 

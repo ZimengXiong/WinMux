@@ -98,4 +98,24 @@ final class NormalizeLayoutReasonCacheTest: XCTestCase {
         window.recordObservedActualRect(Rect(topLeftX: 5, topLeftY: 6, width: 7, height: 8), token: preAuthoritativeToken)
         XCTAssertEqual(window.lastKnownActualRect, authoritative, "authoritative write must win over an older in-flight observation")
     }
+
+    @MainActor
+    func testAxTimeoutKeepsFullscreenStateAndIsNotCached() async throws {
+        setUpWorkspacesForTests()
+        let window = TestWindow.new(id: 9000, parent: focus.workspace.rootTilingContainer)
+        window.nativeIsMacosFullscreen = true
+        try await normalizeLayoutReason()
+        XCTAssertTrue(window.isInMacosFullscreenContainer)
+
+        window.invalidateLastKnownNativeState()
+        window.axFault = { _ in .missing }
+        try await normalizeLayoutReason()
+        XCTAssertTrue(window.isInMacosFullscreenContainer)
+        XCTAssertNil(window.lastKnownNativeFullscreen)
+
+        window.axFault = nil
+        try await normalizeLayoutReason()
+        XCTAssertTrue(window.isInMacosFullscreenContainer)
+        XCTAssertEqual(window.lastKnownNativeFullscreen, true)
+    }
 }

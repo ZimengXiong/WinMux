@@ -72,7 +72,7 @@ private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) asy
     // task per window so round-trips to different apps overlap instead of serializing.
     // Phase 2: apply tree mutations sequentially to keep binding order deterministic.
     var axState = [(isMacosFullscreen: Bool, isMacosMinimized: Bool)?](repeating: nil, count: windows.count)
-    try await withThrowingTaskGroup(of: (Int, Bool, Bool).self) { group in
+    try await withThrowingTaskGroup(of: (Int, Bool, Bool)?.self) { group in
         for (index, window) in windows.enumerated() {
             if let cachedFullscreen = window.lastKnownNativeFullscreen,
                let cachedMinimized = window.lastKnownNativeMinimized
@@ -82,7 +82,7 @@ private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) asy
             }
             group.addTask { @Sendable @MainActor in
                 let observationToken = window.nativeStateObservationToken()
-                let isMacosFullscreen = try await window.isMacosFullscreen
+                guard let isMacosFullscreen = try await window.isMacosFullscreen else { return nil }
                 let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized }
                 // Token-guarded: a transition that completed while these round-trips were in
                 // flight already consumed its invalidation events; writing the pre-transition
@@ -91,7 +91,8 @@ private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) asy
                 return (index, isMacosFullscreen, isMacosMinimized)
             }
         }
-        for try await (index, isFullscreen, isMinimized) in group {
+        for try await observation in group {
+            guard let (index, isFullscreen, isMinimized) = observation else { continue }
             axState[index] = (isFullscreen, isMinimized)
         }
     }
