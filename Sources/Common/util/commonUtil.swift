@@ -68,11 +68,11 @@ public func runEmergencyTermination() {
         }
     }
     if Thread.isMainThread {
-        MainActor.assumeIsolated(begin)
+        MainActor.checkIsolated(begin)
     } else {
         pending.enter()
         DispatchQueue.main.async {
-            MainActor.assumeIsolated(begin)
+            MainActor.checkIsolated(begin)
             pending.leave()
         }
     }

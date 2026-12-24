@@ -25,7 +25,7 @@ final class MonitorConfigurationObserver: NSObject {
             object: nil,
             queue: .main,
         ) { _ in
-            MainActor.assumeIsolated {
+            MainActor.checkIsolated {
                 MonitorConfigurationObserver.shared.handleScreenParametersChanged()
             }
         }
@@ -61,7 +61,7 @@ final class MonitorConfigurationObserver: NSObject {
             object: nil,
             queue: .main,
         ) { _ in
-            MainActor.assumeIsolated {
+            MainActor.checkIsolated {
                 handler(MonitorConfigurationObserver.shared)
             }
         })

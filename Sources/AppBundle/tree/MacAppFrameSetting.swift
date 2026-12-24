@@ -175,8 +175,8 @@ final class EnhancedUserInterfaceHold: Sendable {
 
     private let pid: pid_t
     private let axApp: ThreadGuardedValue<AXUIElement>
-    nonisolated(unsafe) private var state: State = .unknown
-    nonisolated(unsafe) private var idleTimer: Timer? = nil
+    private let state = ThreadGuardedValue<State>(.unknown)
+    private let idleTimer = ThreadGuardedValue<Timer?>(nil)
 
     init(pid: pid_t, _ axApp: ThreadGuardedValue<AXUIElement>) {
         self.pid = pid
@@ -188,18 +188,18 @@ final class EnhancedUserInterfaceHold: Sendable {
             restore()
             return
         }
-        if state == .unknown {
-            state = turnOffIfEnabled() ? .heldOff : .notEnabled
+        if state.threadGuarded == .unknown {
+            state.threadGuarded = turnOffIfEnabled() ? .heldOff : .notEnabled
             scheduleIdleTimer()
-        } else if state == .heldOff {
+        } else if state.threadGuarded == .heldOff {
             scheduleIdleTimer()
         }
     }
 
     func destroy() {
-        idleTimer?.invalidate()
-        idleTimer = nil
-        state = .unknown
+        idleTimer.threadGuarded?.invalidate()
+        idleTimer.destroy()
+        state.destroy()
         _ = heldEnhancedUserInterfaces.withLock { [pid] in $0.pids.remove(pid) }
     }
 
@@ -224,13 +224,13 @@ final class EnhancedUserInterfaceHold: Sendable {
     }
 
     func restore() {
-        idleTimer?.invalidate()
-        idleTimer = nil
-        if state == .heldOff && setEnabled(true) == .cannotComplete {
+        idleTimer.threadGuarded?.invalidate()
+        idleTimer.threadGuarded = nil
+        if state.threadGuarded == .heldOff && setEnabled(true) == .cannotComplete {
             scheduleIdleTimer()
             return
         }
-        state = .unknown
+        state.threadGuarded = .unknown
         _ = heldEnhancedUserInterfaces.withLock { [pid] in $0.pids.remove(pid) }
     }
 
@@ -239,14 +239,14 @@ final class EnhancedUserInterfaceHold: Sendable {
     }
 
     private func scheduleIdleTimer() {
-        if let idleTimer {
-            idleTimer.fireDate = Date(timeIntervalSinceNow: enhancedUserInterfaceIdleRestoreDelay)
+        if let timer = idleTimer.threadGuarded {
+            timer.fireDate = Date(timeIntervalSinceNow: enhancedUserInterfaceIdleRestoreDelay)
             return
         }
         let timer = Timer(timeInterval: enhancedUserInterfaceIdleRestoreDelay, repeats: false) { [weak self] _ in
             self?.restore()
         }
         RunLoop.current.add(timer, forMode: .default)
-        idleTimer = timer
+        idleTimer.threadGuarded = timer
     }
 }

@@ -127,7 +127,7 @@ var mainMonitor: Monitor {
     if isUnitTest { return testMonitor }
     guard Thread.isMainThread else { return computeMainMonitor() ?? testMonitor }
     refreshMonitorCachesIfNeeded()
-    return mainMonitorCache ?? testMonitor
+    return monitorCaches.main ?? testMonitor
 }
 
 private func computeMainMonitor() -> LazyMonitor? {
@@ -143,26 +143,33 @@ private func computeMainMonitor() -> LazyMonitor? {
 // `sortedMonitors` are hit on every focus change, layout pass, and pointer event. Cache the
 // result and invalidate when macOS reports a screen configuration change. Main-thread only:
 // NSScreen must be accessed from the main thread anyway, so off-main callers compute fresh.
-nonisolated(unsafe) private var mainMonitorCache: Monitor? = nil
-nonisolated(unsafe) private var monitorsCache: [Monitor]? = nil
-nonisolated(unsafe) private var sortedMonitorsCache: [Monitor]? = nil
-nonisolated(unsafe) private var monitorsCacheObserver: NSObjectProtocol? = nil
-nonisolated(unsafe) private var areMonitorCachesStale = true
-nonisolated(unsafe) private(set) var isMonitorTopologyFrozen = false
+private struct MonitorCaches {
+    var main: Monitor? = nil
+    var all: [Monitor]? = nil
+    var sorted: [Monitor]? = nil
+    var observer: NSObjectProtocol? = nil
+    var isStale = true
+    var isFrozen = false
+}
+
+nonisolated(unsafe) private var monitorCaches = MonitorCaches()
+
+@MainActor
+var isMonitorTopologyFrozen: Bool { monitorCaches.isFrozen }
 
 func invalidateMonitorCaches() {
-    areMonitorCachesStale = true
+    monitorCaches.isStale = true
 }
 
 @MainActor
 func freezeMonitorTopology() {
     refreshMonitorCachesIfNeeded()
-    isMonitorTopologyFrozen = true
+    monitorCaches.isFrozen = true
 }
 
 @MainActor
 func unfreezeMonitorTopology() {
-    isMonitorTopologyFrozen = false
+    monitorCaches.isFrozen = false
     invalidateMonitorCaches()
 }
 
@@ -170,12 +177,12 @@ var isMonitorTopologyCurrent: Bool {
     if isUnitTest { return true }
     guard Thread.isMainThread else { return !NSScreen.screens.isEmpty }
     refreshMonitorCachesIfNeeded()
-    return !areMonitorCachesStale
+    return !monitorCaches.isStale
 }
 
 private func refreshMonitorCachesIfNeeded() {
-    if monitorsCacheObserver == nil {
-        monitorsCacheObserver = NotificationCenter.default.addObserver(
+    if monitorCaches.observer == nil {
+        monitorCaches.observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main,
@@ -183,13 +190,13 @@ private func refreshMonitorCachesIfNeeded() {
             invalidateMonitorCaches()
         }
     }
-    guard areMonitorCachesStale, !isMonitorTopologyFrozen || mainMonitorCache == nil else { return }
+    guard monitorCaches.isStale, !monitorCaches.isFrozen || monitorCaches.main == nil else { return }
     guard let main = computeMainMonitor() else { return }
-    areMonitorCachesStale = false
-    mainMonitorCache = main
+    monitorCaches.isStale = false
+    monitorCaches.main = main
     _ = (main.rect, main.visibleRect)
-    monitorsCache = computeMonitors()
-    sortedMonitorsCache = nil
+    monitorCaches.all = computeMonitors()
+    monitorCaches.sorted = nil
 }
 
 private func computeMonitors() -> [Monitor] {
@@ -207,12 +214,12 @@ var monitors: [Monitor] {
     if isUnitTest { return [mainMonitor] }
     guard Thread.isMainThread else { return computeMonitors() }
     refreshMonitorCachesIfNeeded()
-    return monitorsCache ?? [mainMonitor]
+    return monitorCaches.all ?? [mainMonitor]
 }
 
 var sortedMonitors: [Monitor] {
     let monitors = monitors
-    if Thread.isMainThread, !isUnitTest, let cached = sortedMonitorsCache { return cached }
+    if Thread.isMainThread, !isUnitTest, let cached = monitorCaches.sorted { return cached }
     let sorted = monitors.sorted {
         if $0.rect.minX != $1.rect.minX {
             return $0.rect.minX < $1.rect.minX
@@ -222,6 +229,6 @@ var sortedMonitors: [Monitor] {
         }
         return $0.monitorAppKitNsScreenScreensId < $1.monitorAppKitNsScreenScreensId
     }
-    if Thread.isMainThread, !isUnitTest { sortedMonitorsCache = sorted }
+    if Thread.isMainThread, !isUnitTest { monitorCaches.sorted = sorted }
     return sorted
 }

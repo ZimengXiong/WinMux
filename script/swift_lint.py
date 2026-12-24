@@ -22,7 +22,7 @@ ESCAPE_HATCHES = {
 ESCAPE_HATCH_BASELINE: Dict[str, Dict[str, int]] = {
     "Sources/AppBundle/GlobalObserver.swift": {"assumeIsolated": 1},
     "Sources/AppBundle/initAppBundle.swift": {"nonisolated(unsafe)": 1},
-    "Sources/AppBundle/model/Monitor.swift": {"nonisolated(unsafe)": 4},
+    "Sources/AppBundle/model/Monitor.swift": {"nonisolated(unsafe)": 2},
     "Sources/AppBundle/runLoop.swift": {"nonisolated(unsafe)": 1},
     "Sources/AppBundle/ui/core/DisplayRefreshDriver.swift": {"@unchecked Sendable": 1},
     "Sources/AppBundle/ui/tabs/DoubleSidedWindowGesture.swift": {"assumeIsolated": 1, "nonisolated(unsafe)": 2},
