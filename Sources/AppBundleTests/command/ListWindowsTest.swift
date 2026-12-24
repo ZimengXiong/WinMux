@@ -83,7 +83,7 @@ final class ListWindowsTest: XCTestCase {
         }
     }
 
-    func testListWindowsAllIgnoresNonUserFacingWorkspace() async throws {
+    func testListWindowsAllIncludesWorkspaceWithOnlyMacosFullscreenWindows() async throws {
         let visibleWorkspace = Workspace.get(byName: "visible")
         visibleWorkspace.rootTilingContainer.apply {
             _ = TestWindow.new(id: 1, parent: $0).focusWindow()
@@ -98,6 +98,6 @@ final class ListWindowsTest: XCTestCase {
 
         let result = try await command.run(.defaultEnv, .emptyStdin)
 
-        assertEquals(result.stdout, ["1"])
+        assertEquals(result.stdout, ["2"])
     }
 }

@@ -428,7 +428,7 @@ final class TreeNodeTest: XCTestCase {
         XCTAssertEqual(focus.workspace, workspace)
     }
 
-    func testUserFacingWorkspacesExcludeWorkspaceWithOnlyMacosFullscreenWindows() {
+    func testUserFacingWorkspacesIncludeWorkspaceWithOnlyMacosFullscreenWindows() {
         let focusedWorkspace = Workspace.get(byName: "focused")
         let fullscreenOnlyWorkspace = Workspace.get(byName: "fullscreen-only")
         _ = TestWindow.new(id: 22, parent: fullscreenOnlyWorkspace.macOsNativeFullscreenWindowsContainer)
@@ -440,11 +440,11 @@ final class TreeNodeTest: XCTestCase {
             focusedWorkspace: focusedWorkspace,
         )
 
-        XCTAssertEqual(result, [occupiedWorkspace])
-        XCTAssertFalse(workspaceHasSidebarVisibleWindows(fullscreenOnlyWorkspace))
+        XCTAssertEqual(result, [fullscreenOnlyWorkspace, occupiedWorkspace])
+        XCTAssertTrue(workspaceHasLifecycleWindows(fullscreenOnlyWorkspace))
     }
 
-    func testUserFacingWorkspacesExcludeWorkspaceWithOnlyMacosHiddenWindows() {
+    func testUserFacingWorkspacesIncludeWorkspaceWithOnlyMacosHiddenWindows() {
         let focusedWorkspace = Workspace.get(byName: "focused")
         let hiddenOnlyWorkspace = Workspace.get(byName: "hidden-only")
         _ = TestWindow.new(id: 24, parent: hiddenOnlyWorkspace.macOsNativeHiddenAppsWindowsContainer)
@@ -456,8 +456,8 @@ final class TreeNodeTest: XCTestCase {
             focusedWorkspace: focusedWorkspace,
         )
 
-        XCTAssertEqual(result, [occupiedWorkspace])
-        XCTAssertFalse(workspaceHasSidebarVisibleWindows(hiddenOnlyWorkspace))
+        XCTAssertEqual(result, [hiddenOnlyWorkspace, occupiedWorkspace])
+        XCTAssertTrue(workspaceHasLifecycleWindows(hiddenOnlyWorkspace))
     }
 
     func testWorkspaceToLiveFocusSkipsMacosUnconventionalWindows() {

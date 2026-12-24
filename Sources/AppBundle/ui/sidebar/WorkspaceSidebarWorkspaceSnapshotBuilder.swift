@@ -5,7 +5,9 @@ func buildWorkspaceSidebarWorkspaceViewModels(
     availableMonitors: [Monitor],
 ) async -> [WorkspaceSidebarWorkspaceViewModel] {
     var workspaces: [WorkspaceSidebarWorkspaceViewModel] = []
-    for workspace in orderedWorkspacesForPresentation() {
+    for workspace in orderedWorkspacesForPresentation()
+    where shouldShowWorkspaceInSidebar(workspace, currentFocus: currentFocus, isEditingWorkspace: false)
+    {
         workspaces.append(await makeWorkspaceSidebarWorkspaceViewModel(
             workspace,
             currentFocus: currentFocus,

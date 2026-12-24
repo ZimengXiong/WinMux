@@ -220,7 +220,7 @@ func replacementWorkspaceForPrunedWorkspace(
     if let candidate = orderedWorkspaces(in: scope).first(where: {
         $0.id != workspace.id &&
             workspaceShouldSurviveReconciliation($0, retainedEmptyWorkspaceIds: retainedEmptyWorkspaceIds) &&
-            (workspaceHasSidebarVisibleWindows($0) || $0.isConfiguredPersistent) &&
+            (workspaceHasLifecycleWindows($0) || $0.isConfiguredPersistent) &&
             workspaceIsAvailableForMonitor($0, monitor: workspace.workspaceMonitor)
     }) {
         return candidate

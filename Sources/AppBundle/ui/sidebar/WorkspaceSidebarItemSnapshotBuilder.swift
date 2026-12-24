@@ -8,9 +8,11 @@ func buildWorkspaceSidebarItems(
         workspaceName: workspace.name,
         currentFocus: currentFocus,
     )
-    for floatingWindow in workspace.floatingWindows where floatingWindow.isBound {
+    let nativeSpecialStateWindows = (workspace.existingMacOsNativeFullscreenWindowsContainer?.allLeafWindowsRecursive ?? []) +
+        (workspace.existingMacOsNativeHiddenAppsWindowsContainer?.allLeafWindowsRecursive ?? [])
+    for window in workspace.floatingWindows + nativeSpecialStateWindows where window.isBound {
         items.append(.init(kind: .window(await makeWorkspaceSidebarWindowViewModel(
-            for: floatingWindow,
+            for: window,
             workspaceName: workspace.name,
             currentFocus: currentFocus,
         ))))

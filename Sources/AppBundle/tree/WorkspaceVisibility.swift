@@ -9,12 +9,6 @@ func orderedUserFacingWorkspaces(in projectId: WorkspaceProjectId, focusedWorksp
 }
 
 @MainActor
-func workspaceHasSidebarVisibleWindows(_ workspace: Workspace) -> Bool {
-    !workspace.rootTilingContainer.isEffectivelyEmpty ||
-        !workspace.floatingWindows.isEmpty
-}
-
-@MainActor
 func workspaceOwnedMinimizedWindows(_ workspace: Workspace) -> [Window] {
     macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self).filter {
         switch $0.layoutReason {
@@ -33,10 +27,9 @@ func workspaceHasLifecycleWindows(_ workspace: Workspace) -> Bool {
 func isUserFacingWorkspace(_ workspace: Workspace, focusedWorkspace: Workspace? = nil) -> Bool {
     !workspace.isArchived &&
         (
-            workspaceHasSidebarVisibleWindows(workspace) ||
+            workspaceHasLifecycleWindows(workspace) ||
                 workspace.isVisible ||
                 workspace.isConfiguredPersistent ||
-                !workspaceOwnedMinimizedWindows(workspace).isEmpty ||
                 workspaceIsRetainedEmptySlot(workspace)
         )
 }

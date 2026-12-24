@@ -317,7 +317,7 @@ extension WorkspaceNamingTest {
 
         XCTAssertTrue(projectWorkspace.isVisible)
         XCTAssertEqual(activeWorkspaceProjectId(for: mainMonitor), project.id)
-        XCTAssertFalse(workspaceHasSidebarVisibleWindows(projectWorkspace))
+        XCTAssertFalse(workspaceHasLifecycleWindows(projectWorkspace))
         XCTAssertTrue(userFacingWorkspaces(Workspace.all, focusedWorkspace: focus.workspace).contains(projectWorkspace))
         XCTAssertEqual(
             userFacingWorkspaces(Workspace.all, focusedWorkspace: focus.workspace)
