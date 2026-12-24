@@ -59,11 +59,12 @@ extension TreeNode {
                         lastAppliedLayoutPhysicalRect = nil
                         window.layoutFullscreen(context)
                     } else {
-                        lastAppliedLayoutPhysicalRect = physicalRect
+                        let keepsOwnFrame = window.keepsBorderlessFullscreenFrame(in: context.workspace)
+                        lastAppliedLayoutPhysicalRect = keepsOwnFrame ? nil : physicalRect
                         if !isFullscreenTab {
                             window.isFullscreen = false
                         }
-                        if !canReuseLastAppliedWindowFrame(previousPhysicalRect: previousPhysicalRect, nextPhysicalRect: physicalRect) {
+                        if !keepsOwnFrame, !canReuseLastAppliedWindowFrame(previousPhysicalRect: previousPhysicalRect, nextPhysicalRect: physicalRect) {
                             window.setAxFrame(point, CGSize(width: width, height: height))
                         }
                     }
@@ -163,7 +164,13 @@ extension Window {
     }
 
     @MainActor
+    fileprivate func keepsBorderlessFullscreenFrame(in workspace: Workspace) -> Bool {
+        !isStartup && isBorderlessFullscreenWindow(windowId, on: workspace.workspaceMonitor)
+    }
+
+    @MainActor
     fileprivate func layoutFullscreen(_ context: LayoutContext) {
+        if keepsBorderlessFullscreenFrame(in: context.workspace) { return }
         let monitorRect = noOuterGapsInFullscreen
             ? context.workspace.workspaceMonitor.visibleRect
             : context.workspace.workspaceMonitor.visibleRectPaddedByOuterGaps

@@ -917,18 +917,27 @@ final class WorkspaceSidebarDragTest: XCTestCase {
         let window = TestWindow.new(id: 7010, parent: focus.workspace.rootTilingContainer)
         window.isFullscreen = true
 
+        updateNativeFullscreenChromeSuppression()
+
         XCTAssertFalse(shouldSuppressChromeForFullscreenContent(on: mainMonitor))
-        XCTAssertFalse(shouldSuppressWorkspaceSidebarForFullscreenContent())
+        XCTAssertFalse(shouldSuppressWorkspaceSidebarForFullscreenContent(on: mainMonitor))
     }
 
     @MainActor
     func testChromeIsSuppressedForNativeFullscreen() {
         setUpWorkspacesForTests()
-        shouldSuppressChromeForNativeFullscreenContent = true
-        defer { shouldSuppressChromeForNativeFullscreenContent = false }
+        setScheduledRefreshOverrideForTests { _, _ in }
+        setFullscreenContentSnapshotForTests(FullscreenContentSnapshot(
+            displaySpaces: [ManagedDisplaySpace(displayIdentifier: "Main", isFullscreen: true)],
+        ))
+        defer {
+            resetFullscreenChromeSuppressionForTests()
+            setScheduledRefreshOverrideForTests(nil)
+        }
+        updateNativeFullscreenChromeSuppression()
 
         XCTAssertTrue(shouldSuppressChromeForFullscreenContent(on: mainMonitor))
-        XCTAssertTrue(shouldSuppressWorkspaceSidebarForFullscreenContent())
+        XCTAssertTrue(shouldSuppressWorkspaceSidebarForFullscreenContent(on: mainMonitor))
     }
 
     func testWorkspaceHoverExitDoesNotClearNewerHoveredWorkspace() {

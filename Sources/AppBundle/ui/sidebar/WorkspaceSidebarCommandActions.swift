@@ -4,11 +4,13 @@ import AppKit
 @MainActor
 func openWorkspaceSidebarFromCommand() {
     guard TrayMenuModel.shared.isEnabled, config.workspaceSidebar.enabled else { return }
+    updateNativeFullscreenChromeSuppression()
     WorkspaceSidebarPanel.refreshAll()
     let focusedScopeId = TrayMenuModel.shared.workspaceSidebarFocusedMonitorScopeId
     let panel = WorkspaceSidebarPanel.panel(for: focusedScopeId)
         ?? WorkspaceSidebarPanel.visiblePanels.first
         ?? WorkspaceSidebarPanel.shared
+    guard !panel.isSuppressedByFullscreenContent else { return }
     if panel.inlineTextEditingActive ||
         (panel.viewModel.isWorkspaceSidebarExpanded && !config.workspaceSidebar.alwaysExpanded)
     {

@@ -18,11 +18,15 @@ enum GlobalObserver {
             notification.name == NSWorkspace.didActivateApplicationNotification ||
             notification.name == NSWorkspace.didUnhideApplicationNotification ||
             notification.name == NSWorkspace.activeSpaceDidChangeNotification
+        let canChangeFullscreenContent = isInteractiveNotif || notification.name == NSWorkspace.didTerminateApplicationNotification
         Task { @MainActor in
             if isInteractiveNotif {
                 MonitorConfigurationObserver.shared.thawIfPossible()
             }
             if !TrayMenuModel.shared.isEnabled { return }
+            if canChangeFullscreenContent {
+                updateNativeFullscreenChromeSuppressionAfterTransition()
+            }
             if notifName == NSWorkspace.didActivateApplicationNotification.rawValue {
                 scheduleRefreshSession(.globalObserver(notifName), optimisticallyPreLayoutWorkspaces: true)
             } else {
@@ -35,6 +39,7 @@ enum GlobalObserver {
         let notifName = notification.name.rawValue
         Task { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }
+            updateNativeFullscreenChromeSuppressionAfterTransition()
             try await runLightSession(.globalObserver(notifName), token) {
                 if config.automaticallyUnhideMacosHiddenApps {
                     if let w = prevFocus?.windowOrNil,

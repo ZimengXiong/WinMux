@@ -17,6 +17,7 @@ final class WindowTabGroupVisualPanel: NSPanelHud {
         animationBehavior = .none
         backgroundColor = .clear
         ignoresMouseEvents = true
+        collectionBehavior = .canJoinAllSpaces
         applyWinMuxLayer(.windowChrome)
         contentView = hostingView
         hostingView.frame = contentView?.bounds ?? .zero

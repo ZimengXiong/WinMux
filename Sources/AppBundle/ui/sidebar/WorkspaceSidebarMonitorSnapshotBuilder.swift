@@ -15,6 +15,11 @@ func workspaceSidebarResolvedPanelMonitors() -> [Monitor] {
 }
 
 @MainActor
+func workspaceSidebarPanelMonitor(forScopeId scopeId: String) -> Monitor? {
+    workspaceSidebarResolvedPanelMonitors().first { workspaceSidebarMonitorScopeId(for: $0) == scopeId }
+}
+
+@MainActor
 func buildWorkspaceSidebarMonitorScopes(
     sortedMonitors: [Monitor],
     focusedMonitorScopeId: String,

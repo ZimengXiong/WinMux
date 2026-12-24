@@ -92,6 +92,7 @@ struct WorkspaceSidebarProjectRenameTextField: NSViewRepresentable {
             debugWorkspaceSidebarRenameLog("focus attempt=\(focusAttempts) before panelKey=\(panel.isKeyWindow) fieldWindowKey=\(window.isKeyWindow) firstResponder=\(String(describing: window.firstResponder))")
             panel.prepareForInlineTextEditing()
             onPanelReady(panel)
+            guard !panel.isSuppressedByFullscreenContent else { return }
             window.makeKeyAndOrderFront(nil)
             let didBecomeFirstResponder = window.makeFirstResponder(field)
             field.selectText(nil)
