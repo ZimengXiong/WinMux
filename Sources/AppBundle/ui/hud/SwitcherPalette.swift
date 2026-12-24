@@ -142,6 +142,11 @@ final class SwitcherPalettePanel: NSPanelHud {
         super.sendEvent(event)
     }
 
+    override func resignKey() {
+        super.resignKey()
+        dismiss()
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -155,11 +160,15 @@ private func appKitScreenMaxY() -> CGFloat {
 private func buildSwitcherPaletteItems() async -> [SwitcherPaletteItem] {
     let focusedWindowId = focus.windowOrNil?.windowId
     let focusedWorkspace = focus.workspace
-    // Focused workspace first, then the rest — so an empty query shows nearby windows on top.
     let workspaces = [focusedWorkspace] + Workspace.all.filter { $0 != focusedWorkspace }
-    let indexedWindows = workspaces.flatMap { workspace in
+    let windows = workspaces.flatMap { workspace in
         workspace.allLeafWindowsRecursive.filter(\.isBound).map { (window: $0, workspaceName: workspace.name) }
     }
+    let indexedWindows = switcherPaletteWindowOrder(
+        windows.map { $0.window.windowId },
+        recency: windowFocusRecency,
+        focusedWindowId: focusedWindowId,
+    ).map { windows[$0] }
     var items = [SwitcherPaletteItem?](repeating: nil, count: indexedWindows.count)
     await withTaskGroup(of: (Int, SwitcherPaletteItem).self) { group in
         for (index, entry) in indexedWindows.enumerated() {
@@ -176,6 +185,14 @@ private func buildSwitcherPaletteItems() async -> [SwitcherPaletteItem] {
         }
     }
     return items.compactMap { $0 }
+}
+
+func switcherPaletteWindowOrder(_ windowIds: [UInt32], recency: [UInt32], focusedWindowId: UInt32?) -> [Int] {
+    let ranks = Dictionary(uniqueKeysWithValues: recency.enumerated().map { ($0.element, $0.offset) })
+    func rank(_ index: Int) -> Int {
+        windowIds[index] == focusedWindowId ? recency.count + 1 : ranks[windowIds[index]] ?? recency.count
+    }
+    return windowIds.indices.sorted { (rank($0), $0) < (rank($1), $1) }
 }
 
 @MainActor

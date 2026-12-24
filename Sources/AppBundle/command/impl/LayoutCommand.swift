@@ -12,7 +12,12 @@ struct LayoutCommand: Command {
         }
         let targetDescription = args.toggleBetween.val.first(where: { !window.matchesDescription($0) })
             ?? args.toggleBetween.val.first.orDie()
-        if window.matchesDescription(targetDescription) { return false }
+        if window.matchesDescription(targetDescription) {
+            if !args.failIfNoop {
+                io.err("The layout is already '\(targetDescription.rawValue)'. Tip: use --fail-if-noop to exit with non-zero code")
+            }
+            return !args.failIfNoop
+        }
         switch targetDescription {
             case .hTabGroup:
                 return changeTilingLayout(io, targetLayout: .tabGroup, targetOrientation: .h, window: window)

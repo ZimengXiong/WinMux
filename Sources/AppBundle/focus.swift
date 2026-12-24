@@ -191,6 +191,15 @@ extension Workspace {
     return prevPrevFocus
 }
 
+@MainActor private(set) var windowFocusRecency: [UInt32] = []
+@MainActor private func noteWindowFocused(_ windowId: UInt32) {
+    windowFocusRecency.removeAll { $0 == windowId }
+    windowFocusRecency.insert(windowId, at: 0)
+    if windowFocusRecency.count > 256 {
+        windowFocusRecency.removeLast()
+    }
+}
+
 @MainActor private var onFocusChangedRecursionGuard = false
 // Should be called in refreshSession
 @MainActor func checkOnFocusChangedCallbacks() {
@@ -208,6 +217,9 @@ extension Workspace {
     if frozenFocus != _lastKnownFocus {
         _prevPrevFocus = _prevFocus
         _prevFocus = _lastKnownFocus
+        for windowId in [_lastKnownFocus.windowId, frozenFocus.windowId].compactMap({ $0 }) {
+            noteWindowFocused(windowId)
+        }
         hasFocusChanged = true
     }
     if frozenFocus.workspaceName != _lastKnownFocus.workspaceName {

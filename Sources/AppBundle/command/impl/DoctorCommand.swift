@@ -14,6 +14,15 @@ struct DoctorCommand: Command {
         io.out("  screen capture: \(CGPreflightScreenCaptureAccess() ? "granted" : "missing (tab previews / radius estimation degraded)")")
         io.out("")
 
+        io.out("macOS window management:")
+        let stageManager = windowManagerPreference("GloballyEnabled") ?? false
+        io.out("  Stage Manager: \(stageManager ? "ON (conflicts with WinMux, turn it off in System Settings > Desktop & Dock)" : "off")")
+        if #available(macOS 15, *) {
+            let edgeTiling = windowManagerPreference("EnableTilingByEdgeDrag") ?? true
+            io.out("  tile by dragging to screen edges: \(edgeTiling ? "ON (conflicts with WinMux, turn it off in System Settings > Desktop & Dock)" : "off")")
+        }
+        io.out("")
+
         io.out("Monitors (system window corner radius: \(systemWindowCornerRadius())pt):")
         for monitor in sortedMonitors {
             let active = monitor.activeWorkspace.name
@@ -44,4 +53,8 @@ struct DoctorCommand: Command {
         }
         return true
     }
+}
+
+private func windowManagerPreference(_ key: String) -> Bool? {
+    CFPreferencesCopyAppValue(key as CFString, "com.apple.WindowManager" as CFString) as? Bool
 }

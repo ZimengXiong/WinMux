@@ -46,6 +46,7 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
         let rawRequest: Data
         switch await connection.readNonAtomic() {
             case .success(let _rawRequest): rawRequest = _rawRequest
+            case .failure(.posix(.ECONNRESET)): return
             case .failure(let error):
                 await answerToClient(exitCode: 1, stderr: "Error: \(error)")
                 return
