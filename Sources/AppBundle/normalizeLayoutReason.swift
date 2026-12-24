@@ -96,14 +96,13 @@ private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) asy
         }
     }
     for (index, window) in windows.enumerated() {
-        guard let (isMacosFullscreen, isMacosMinimized) = axState[index] else { continue }
+        guard let (isMacosFullscreen, isMacosMinimized) = axState[index], window.parent != nil else { continue }
         // Safe cast rather than macAppUnsafe: identical in production (all windows are
         // MacWindow), and non-Mac windows (tests) are simply never "windows of a hidden app".
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
             !config.automaticallyUnhideMacosHiddenApps && (window.app as? MacApp)?.nsApp.isHidden == true
         switch window.layoutReason {
             case .standard:
-                guard window.parent != nil else { continue }
                 switch true {
                     case isMacosFullscreen:
                         window.rememberMacOsLayoutOrigin()
@@ -117,13 +116,27 @@ private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) asy
                     default: break
                 }
             case .macos(let prevParentKind, let prevWorkspaceName):
-                if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
-                    try await exitMacOsNativeUnconventionalState(
-                        window: window,
-                        prevParentKind: prevParentKind,
-                        prevWorkspaceName: prevWorkspaceName,
-                        workspace: workspace,
-                    )
+                let home = window.nodeWorkspace ?? prevWorkspaceName.flatMap { Workspace.existing(byName: $0) } ?? workspace
+                switch true {
+                    case isMacosFullscreen:
+                        if window.parent is MacosFullscreenWindowsContainer { continue }
+                        window.bind(to: home.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+                        window.rememberMacOsLayoutOrigin()
+                    case isMacosMinimized:
+                        if window.parent is MacosMinimizedWindowsContainer { continue }
+                        window.rememberMacOsLayoutOrigin(detachFromWorkspace: true)
+                        window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+                    case isMacosWindowOfHiddenApp:
+                        if window.parent is MacosHiddenAppsWindowsContainer { continue }
+                        window.bind(to: home.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+                        window.rememberMacOsLayoutOrigin()
+                    default:
+                        try await exitMacOsNativeUnconventionalState(
+                            window: window,
+                            prevParentKind: prevParentKind,
+                            prevWorkspaceName: prevWorkspaceName,
+                            workspace: workspace,
+                        )
                 }
         }
     }

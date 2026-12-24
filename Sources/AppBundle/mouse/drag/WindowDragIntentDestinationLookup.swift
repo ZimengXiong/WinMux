@@ -10,7 +10,7 @@ func currentWindowDragIntentDestination(
     if let sidebarDestination = currentSidebarWorkspaceDropDestination(sourceWindow: sourceWindow, mouseLocation: mouseLocation, subject: subject) {
         return sidebarDestination
     }
-    if isMouseInsideWorkspaceSidebar(mouseLocation) {
+    if isMouseInsideWorkspaceSidebar(mouseLocation) || sourceWindow.isInNativeSpecialState {
         return nil
     }
 

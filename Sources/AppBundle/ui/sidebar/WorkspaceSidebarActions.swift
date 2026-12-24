@@ -222,13 +222,7 @@ func createWorkspaceFromSidebarDrag(
     } ?? sidebarWorkspaceTargetMonitor(fallbackWindow: sourceWindow, fallbackPoint: mouseLocation)
     let projectId = projectId ?? activeWorkspaceProjectId(for: targetMonitor)
     let workspace = getOrCreateAdjacentBlankWorkspace(projectId: projectId, monitor: targetMonitor)
-    let targetContainer: NonLeafTreeNodeObject
-    if sourceNode is Window, sourceWindow.isFloating {
-        targetContainer = workspace
-    } else {
-        targetContainer = workspace.rootTilingContainer
-    }
-    sourceNode.bind(to: targetContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+    applySidebarWorkspaceMove(sourceNode: sourceNode, sourceWindow: sourceWindow, targetWorkspace: workspace)
     return true
 }
 
@@ -282,12 +276,9 @@ private func moveSidebarSourceToNewWorkspace(
             fallbackPoint: mouseLocation,
         )
         let workspace = getOrCreateAdjacentBlankWorkspace(projectId: projectId, monitor: targetMonitor)
-        let targetContainer: NonLeafTreeNodeObject = sourceNode is Window && sourceWindow.isFloating
-            ? workspace
-            : workspace.rootTilingContainer
         syncClosedWindowsCacheToCurrentWorld()
         suppressPostDragAxObserverEvents(for: sourceNode.allLeafWindowsRecursive.map(\.windowId))
-        sourceNode.bind(to: targetContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        applySidebarWorkspaceMove(sourceNode: sourceNode, sourceWindow: sourceWindow, targetWorkspace: workspace)
         await updateWorkspaceSidebarModel()
     }
 }

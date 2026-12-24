@@ -127,13 +127,9 @@ func moveWorkspaceContents(from source: Workspace, to target: Workspace) {
                 window.bind(to: target, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             case .tilingContainer(let container):
                 container.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-            case .macosFullscreenWindowsContainer(let container):
-                for window in container.children.filterIsInstance(of: Window.self) {
-                    window.bind(to: target.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
-                }
-            case .macosHiddenAppsWindowsContainer(let container):
-                for window in container.children.filterIsInstance(of: Window.self) {
-                    window.bind(to: target.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+            case .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer:
+                for window in child.children.filterIsInstance(of: Window.self) {
+                    window.moveNativeSpecialState(to: target)
                 }
             case .workspace, .macosMinimizedWindowsContainer, .macosPopupWindowsContainer:
                 break

@@ -8,7 +8,7 @@ func shouldSuppressSwapDestination(sourceWindow: Window, subject: WindowDragSubj
 func applySidebarWorkspaceMove(sourceNode: TreeNode, sourceWindow: Window, targetWorkspace: Workspace) {
     if sourceNode is Window, sourceWindow.isFloating {
         sourceNode.bind(to: targetWorkspace, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
-    } else {
+    } else if !sourceWindow.moveNativeSpecialState(to: targetWorkspace) {
         let binding = workspaceAppendBindingData(targetWorkspace: targetWorkspace, index: INDEX_BIND_LAST)
         sourceNode.bind(to: binding.parent, adaptiveWeight: binding.adaptiveWeight, index: binding.index)
     }

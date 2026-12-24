@@ -84,7 +84,7 @@ func moveWindowToWorkspace(_ window: Window, _ targetWorkspace: Workspace, _ io:
     }
     if window.isFloating {
         window.bind(to: targetWorkspace, adaptiveWeight: WEIGHT_AUTO, index: index)
-    } else {
+    } else if !window.moveNativeSpecialState(to: targetWorkspace) {
         let binding = workspaceAppendBindingData(targetWorkspace: targetWorkspace, index: index)
         window.bind(to: binding.parent, adaptiveWeight: binding.adaptiveWeight, index: binding.index)
     }

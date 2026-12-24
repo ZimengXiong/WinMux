@@ -116,10 +116,32 @@ extension Window {
     @MainActor
     func rememberMacOsLayoutOrigin(detachFromWorkspace: Bool = false) {
         guard let parent else { return }
+        let prevParentKind = switch layoutReason {
+            case .standard: parent.kind
+            case .macos(let prevParentKind, _): prevParentKind
+        }
         layoutReason = .macos(
-            prevParentKind: parent.kind,
+            prevParentKind: prevParentKind,
             prevWorkspaceName: detachFromWorkspace ? nil : nodeWorkspace?.name,
         )
+    }
+
+    var isInNativeSpecialState: Bool {
+        parent is MacosFullscreenWindowsContainer || parent is MacosHiddenAppsWindowsContainer
+    }
+
+    @discardableResult
+    @MainActor
+    func moveNativeSpecialState(to workspace: Workspace) -> Bool {
+        guard isInNativeSpecialState else { return false }
+        let container: NonLeafTreeNodeObject = parent is MacosFullscreenWindowsContainer
+            ? workspace.macOsNativeFullscreenWindowsContainer
+            : workspace.macOsNativeHiddenAppsWindowsContainer
+        bind(to: container, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+        if case .macos(let prevParentKind, _) = layoutReason {
+            layoutReason = .macos(prevParentKind: prevParentKind, prevWorkspaceName: workspace.name)
+        }
+        return true
     }
 
     func asMacWindow() -> MacWindow { self as! MacWindow }
