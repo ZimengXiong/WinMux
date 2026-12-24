@@ -13,22 +13,26 @@ struct WindowDropIntentOverlayView: View {
             }
         }
         .clipShape(shape)
-        .frame(width: model.targetFrame.width, height: model.targetFrame.height)
+        .frame(width: overlaySize.width, height: overlaySize.height)
         .compositingGroup()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
+    private var overlaySize: CGSize {
+        WindowIntentZoneBuilder.overlayFrame(in: model.targetFrame).size
+    }
+
     private var cornerRadius: CGFloat {
-        model.cornerRadius ?? min(max(min(model.targetFrame.width, model.targetFrame.height) * 0.018, 10), 14)
+        model.cornerRadius ?? min(max(min(overlaySize.width, overlaySize.height) * 0.018, 10), 14)
     }
 
     private var localZones: [WindowIntentZone] {
         WindowIntentZoneBuilder.zones(in: Rect(
             topLeftX: 0,
             topLeftY: 0,
-            width: model.targetFrame.width,
-            height: model.targetFrame.height
+            width: overlaySize.width,
+            height: overlaySize.height
         ))
     }
 

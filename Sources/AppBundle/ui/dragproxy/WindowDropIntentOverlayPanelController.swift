@@ -34,7 +34,7 @@ final class WindowDropIntentOverlayPanelController {
 
     func show(_ model: WindowDropIntentOverlayModel) {
         let activeZone = model.activeZone?.rawValue ?? "nil"
-        guard let frame = Self.panelFrame(for: model.targetFrame)?.alignedToBackingPixels() else {
+        guard let frame = Self.panelFrame(for: WindowIntentZoneBuilder.overlayFrame(in: model.targetFrame))?.alignedToBackingPixels() else {
             logWindowDragLive("dropOverlay show aborted: no panel frame target=\(debugDescribe(model.targetFrame)) zone=\(activeZone)")
             hide()
             return
