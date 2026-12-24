@@ -8,7 +8,8 @@ final class MonitorConfigurationObserver: NSObject {
     private var powerObservers: [NSObjectProtocol] = []
     private var screenChangeGeneration: UInt64 = 0
     private var thawTask: Task<Void, Never>?
-    private var isSleeping = false
+    private var isSystemSleeping = false
+    private var isDisplaySleeping = false
 
     override private init() {
         super.init()
@@ -29,11 +30,21 @@ final class MonitorConfigurationObserver: NSObject {
                 MonitorConfigurationObserver.shared.handleScreenParametersChanged()
             }
         }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            observePower(name) { $0.handleSleep() }
+        observePower(NSWorkspace.willSleepNotification) {
+            $0.isSystemSleeping = true
+            $0.freeze()
         }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            observePower(name) { $0.handleWake() }
+        observePower(NSWorkspace.screensDidSleepNotification) {
+            $0.isDisplaySleeping = true
+            $0.freeze()
+        }
+        observePower(NSWorkspace.didWakeNotification) {
+            $0.isSystemSleeping = false
+            $0.scheduleThaw()
+        }
+        observePower(NSWorkspace.screensDidWakeNotification) {
+            $0.isDisplaySleeping = false
+            $0.scheduleThaw()
         }
         let lockCenter = DistributedNotificationCenter.default()
         lockCenter.addObserver(
@@ -77,16 +88,6 @@ final class MonitorConfigurationObserver: NSObject {
         scheduleSettledRefresh()
     }
 
-    private func handleSleep() {
-        isSleeping = true
-        freeze()
-    }
-
-    private func handleWake() {
-        isSleeping = false
-        scheduleThaw()
-    }
-
     @objc private func screenDidLock(_ notification: Notification) {
         freeze()
     }
@@ -96,6 +97,11 @@ final class MonitorConfigurationObserver: NSObject {
     }
 
     func thawIfPossible() {
+        guard isMonitorTopologyFrozen else { return }
+        if !isScreenLocked && !NSScreen.screens.isEmpty {
+            isSystemSleeping = false
+            isDisplaySleeping = false
+        }
         if thawTask == nil { scheduleThaw() }
     }
 
@@ -113,7 +119,7 @@ final class MonitorConfigurationObserver: NSObject {
             try? await Task.sleep(nanoseconds: 750_000_000)
             if Task.isCancelled { return }
             thawTask = nil
-            if isSleeping || isScreenLocked || NSScreen.screens.isEmpty { return }
+            if isSystemSleeping || isDisplaySleeping || isScreenLocked || NSScreen.screens.isEmpty { return }
             unfreezeMonitorTopology()
             applyMonitorTopology(refreshReason: NSWorkspace.didWakeNotification.rawValue)
         }

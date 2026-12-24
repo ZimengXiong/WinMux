@@ -93,6 +93,7 @@ final class MacWindow: Window {
         if MacWindow.allWindowsMap.removeValue(forKey: windowId) == nil {
             return
         }
+        forgetFileDialog(windowId)
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         unbindAndRestoreFocusAfterClosure()
     }

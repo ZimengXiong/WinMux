@@ -267,6 +267,7 @@ final class MacApp: AbstractApp {
         try await withAxWindow(windowId) { [enhancedUserInterface] window, job in
             defer { enhancedUserInterface.restore() }
             try setFrame(window, enhancedUserInterface, topLeft, size, requestSerial: requestSerial, job)
+            return ()
         }
     }
 
@@ -546,6 +547,7 @@ private let windowHeuristicAttributes: [String] = [
     Ax.minimizeButtonAttr.key,
     Ax.isFocused.key,
     Ax.isMainAttr.key,
+    Ax.roleAttr.key,
     Ax.subroleAttr.key,
     Ax.titleAttr.key,
 ]

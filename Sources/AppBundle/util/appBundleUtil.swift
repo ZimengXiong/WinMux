@@ -29,9 +29,11 @@ private struct AppServerTerminationHandler: TerminationHandler {
         persistFrozenWorldIfRuntimeReady()
         try await makeAllWindowsVisibleAndRestoreSize()
         await toggleReleaseServerIfDebug(.on)
+        didCompleteTermination = true
     }
 
     func beginEmergencyTermination(_ pending: DispatchGroup) {
+        restoreAllEnhancedUserInterfacesForTermination()
         queueWindowRestores(pending)
         persistFrozenWorldIfRuntimeReady()
         if isDebug {
@@ -60,7 +62,7 @@ private var windowsToRestore: [MacWindow] {
 private func queueWindowRestores(_ pending: DispatchGroup) {
     for window in windowsToRestore {
         let frame = restoredFrame(window, actualRect: window.lastKnownActualRect)
-        window.setAxFrame(frame.topLeftCorner, frame.size)
+        window.macApp.setAxFrame(window.windowId, frame.topLeftCorner, frame.size)
     }
     for app in MacApp.allAppsMap.values {
         app.restoreEnhancedUserInterface(pending)

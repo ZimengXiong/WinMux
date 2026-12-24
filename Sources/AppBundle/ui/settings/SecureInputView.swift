@@ -48,7 +48,7 @@ struct SecureInputView: View {
     private var secureInputMessage: Text {
         let message = Text("Keyboard shortcuts are paused while **Secure Input** is on. macOS uses it to keep apps from reading keystrokes.")
         guard let owner = secureInputOwnerName() else { return message }
-        return message + Text(" Active in ") + Text(verbatim: owner).bold() + Text(".")
+        return Text("\(message) Active in \(Text(verbatim: owner).bold()).")
     }
 
     var body: some View {

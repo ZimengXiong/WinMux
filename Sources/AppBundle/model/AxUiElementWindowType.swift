@@ -23,6 +23,10 @@ func isFileDialog(_ windowId: UInt32) -> Bool {
     fileDialogWindowIds.withLock { $0.contains(windowId) }
 }
 
+func forgetFileDialog(_ windowId: UInt32) {
+    _ = fileDialogWindowIds.withLock { $0.remove(windowId) }
+}
+
 // Covered by tests in ./axDumps in the repo root
 extension AxUiElementMock {
     // 'isDialogHeuristic' function name is referenced in the guide

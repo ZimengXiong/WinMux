@@ -60,9 +60,13 @@ public func dieT<T>(
     fatalError("\n" + message)
 }
 
+@MainActor
+public var didCompleteTermination = false
+
 public func runEmergencyTermination() {
     let pending = DispatchGroup()
     let begin: @MainActor @Sendable () -> Void = {
+        if didCompleteTermination { return }
         $recursionDetectorDuringTermination.withValue(true) {
             terminationHandler.beginEmergencyTermination(pending)
         }

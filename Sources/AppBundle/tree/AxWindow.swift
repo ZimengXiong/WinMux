@@ -49,10 +49,14 @@ extension AXUIElement {
         var raw: CFArray?
         let error = AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
         if error == .cannotComplete { return .timeout }
-        guard error == .success, let values = raw.map({ $0 as [AnyObject] }), values.count == keys.count else { return .res(nil) }
+        guard error == .success, let raw, CFArrayGetCount(raw) == keys.count else { return .res(nil) }
         var result: [String: AnyObject] = [:]
-        for (key, value) in zip(keys, values) where !isMissingAxValue(value) {
-            result[key] = value
+        withExtendedLifetime(raw) {
+            for (index, key) in keys.enumerated() {
+                guard let pointer = CFArrayGetValueAtIndex(raw, index) else { continue }
+                let value = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+                if !isMissingAxValue(value) { result[key] = value }
+            }
         }
         return .res(result)
     }
