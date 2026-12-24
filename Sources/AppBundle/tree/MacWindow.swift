@@ -30,14 +30,11 @@ final class MacWindow: Window {
         }
         let rect = try await macApp.getAxRect(windowId)
         let returnWorkspace = isStartup ? nil : newWindowReturnWorkspace(appPid: macApp.pid)
-        let data = try await unbindAndGetBindingDataForNewWindow(
-            windowId,
-            macApp,
-            isStartup
-                ? (rect?.center.monitorApproximation ?? mainMonitor).activeWorkspace
-                : returnWorkspace ?? focus.workspace,
-            window: nil,
-        )
+        let requestedWorkspace = isStartup
+            ? (rect?.center.monitorApproximation ?? mainMonitor).activeWorkspace
+            : returnWorkspace ?? focus.workspace
+        let requestedData = try await unbindAndGetBindingDataForNewWindow(windowId, macApp, requestedWorkspace, window: nil)
+        let data = bindingDataOnLiveWorkspace(requestedData, requestedWorkspace: requestedWorkspace)
         if returnWorkspace != nil, data.parent.nodeWorkspace == returnWorkspace {
             consumeNewWindowReturnWorkspace() // popups don't take the slot
         }
@@ -97,46 +94,7 @@ final class MacWindow: Window {
             return
         }
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
-        let parent = unbindFromParent().parent
-        let deadWindowWorkspace = parent.nodeWorkspace
-        let currentFocus = focus
-        let previousFocus = prevFocus
-        let previousPreviousFocus = prevPrevFocus
-        let refreshSnapshot = refreshSessionFocusSnapshot
-        let refreshSnapshotCloseFallback = refreshSnapshot?.fallbackWhenFocusedWindowCloses?.liveOrNil
-        let refreshSnapshotPreviousFocus = refreshSessionFocusSnapshot?.prevFocus?.liveOrNil
-        let refreshSnapshotPreviousPreviousFocus = refreshSessionFocusSnapshot?.prevPrevFocus?.liveOrNil
-        debugFocusLog(
-            "MacWindow.garbageCollect closing=\(windowId) currentFocus=\(debugDescribe(currentFocus)) prev=\(debugDescribe(previousFocus)) prevPrev=\(debugDescribe(previousPreviousFocus)) snapshot=\(debugDescribe(refreshSnapshot))"
-        )
-        // Snapshot focus, not live focus: `unbindFromParent()` above already dropped this window
-        // out of `focus`. Outside a refresh session there is no snapshot and the live value can
-        // no longer name the closing window, which leaves focus where it is -- the safe direction.
-        let focusedWindowIdBeforeClosure = refreshSnapshot?.focus.windowId ?? currentFocus.windowOrNil?.windowId
-        if let replacementFocus = focusAfterWindowClosure(
-            closingWindow: self,
-            focusedWindowIdBeforeClosure: focusedWindowIdBeforeClosure,
-            deadWindowWorkspace: deadWindowWorkspace,
-            currentFocus: currentFocus,
-            previousFocus: previousFocus,
-            previousPreviousFocus: previousPreviousFocus,
-            refreshSnapshotCloseFallback: refreshSnapshotCloseFallback,
-            refreshSnapshotPreviousFocus: refreshSnapshotPreviousFocus,
-            refreshSnapshotPreviousPreviousFocus: refreshSnapshotPreviousPreviousFocus,
-            previousFocusedWorkspace: prevFocusedWorkspace,
-            previousFocusedWorkspaceDate: prevFocusedWorkspaceDate,
-        ) {
-            switch parent.cases {
-                case .tilingContainer, .workspace, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    debugFocusLog("MacWindow.garbageCollect replacement closing=\(windowId) replacement=\(debugDescribe(replacementFocus))")
-                    _ = setFocus(to: replacementFocus)
-                    if replacementFocus.windowOrNil != currentFocus.windowOrNil {
-                        replacementFocus.windowOrNil?.nativeFocus()
-                    }
-                case .macosPopupWindowsContainer, .macosMinimizedWindowsContainer:
-                    break // Don't switch back on popup destruction
-            }
-        }
+        unbindAndRestoreFocusAfterClosure()
     }
 
     @MainActor override var title: String { get async throws { try await macApp.getAxTitle(windowId) ?? "" } }
@@ -262,4 +220,57 @@ final class MacWindow: Window {
         }
         return rect
     }
+}
+
+extension Window {
+    @MainActor
+    func unbindAndRestoreFocusAfterClosure() {
+        let parent = unbindFromParent().parent
+        let deadWindowWorkspace = parent.nodeWorkspace
+        let currentFocus = focus
+        let previousFocus = prevFocus
+        let previousPreviousFocus = prevPrevFocus
+        let refreshSnapshot = refreshSessionFocusSnapshot
+        let refreshSnapshotCloseFallback = refreshSnapshot?.fallbackWhenFocusedWindowCloses?.liveOrNil
+        let refreshSnapshotPreviousFocus = refreshSessionFocusSnapshot?.prevFocus?.liveOrNil
+        let refreshSnapshotPreviousPreviousFocus = refreshSessionFocusSnapshot?.prevPrevFocus?.liveOrNil
+        debugFocusLog(
+            "MacWindow.garbageCollect closing=\(windowId) currentFocus=\(debugDescribe(currentFocus)) prev=\(debugDescribe(previousFocus)) prevPrev=\(debugDescribe(previousPreviousFocus)) snapshot=\(debugDescribe(refreshSnapshot))"
+        )
+        let focusedWindowIdBeforeClosure = refreshSnapshot?.focus.windowId ?? currentFocus.windowOrNil?.windowId
+        if let replacementFocus = focusAfterWindowClosure(
+            closingWindow: self,
+            focusedWindowIdBeforeClosure: focusedWindowIdBeforeClosure,
+            deadWindowWorkspace: deadWindowWorkspace,
+            currentFocus: currentFocus,
+            previousFocus: previousFocus,
+            previousPreviousFocus: previousPreviousFocus,
+            refreshSnapshotCloseFallback: refreshSnapshotCloseFallback,
+            refreshSnapshotPreviousFocus: refreshSnapshotPreviousFocus,
+            refreshSnapshotPreviousPreviousFocus: refreshSnapshotPreviousPreviousFocus,
+            previousFocusedWorkspace: prevFocusedWorkspace,
+            previousFocusedWorkspaceDate: prevFocusedWorkspaceDate,
+        ) {
+            switch parent.cases {
+                case .tilingContainer, .workspace, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
+                    debugFocusLog("MacWindow.garbageCollect replacement closing=\(windowId) replacement=\(debugDescribe(replacementFocus))")
+                    _ = setFocus(to: replacementFocus)
+                    if replacementFocus.windowOrNil != currentFocus.windowOrNil {
+                        replacementFocus.windowOrNil?.nativeFocus()
+                    }
+                case .macosPopupWindowsContainer, .macosMinimizedWindowsContainer:
+                    break
+            }
+        }
+    }
+}
+
+@MainActor
+func bindingDataOnLiveWorkspace(_ data: BindingData, requestedWorkspace: Workspace) -> BindingData {
+    if winMuxWorkspaceState.workspaceById[requestedWorkspace.id] === requestedWorkspace { return data }
+    if data.parent is MacosPopupWindowsContainer { return data }
+    let liveWorkspace = Workspace.existing(byName: requestedWorkspace.name) ?? focus.workspace
+    return data.parent is Workspace
+        ? BindingData(parent: liveWorkspace, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        : bindingDataForNewRegularWindow(liveWorkspace, window: nil)
 }
