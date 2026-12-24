@@ -170,6 +170,7 @@ func runRefreshSessionBlocking(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
+    repairWorkspaceViewports()
     let focusSnapshot = captureRefreshSessionFocusSnapshot()
     debugFocusLog("runRefreshSessionBlocking begin event=\(event) snapshot=\(debugDescribe(focusSnapshot))")
     try await $refreshSessionEvent.withValue(event) {
@@ -264,6 +265,7 @@ func runLightSession<T>(
     activeScheduledRefreshGeneration += 1
     var postRefreshEvent: RefreshSessionEvent? = nil
     defer { scheduleRefreshAfterLightSession(postRefreshEvent) }
+    repairWorkspaceViewports()
     let focusSnapshot = captureRefreshSessionFocusSnapshot()
     debugFocusLog("runLightSession begin event=\(event) snapshot=\(debugDescribe(focusSnapshot))")
     let result = try await $refreshSessionEvent.withValue(event) {

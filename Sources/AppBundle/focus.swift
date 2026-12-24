@@ -117,6 +117,19 @@ func replaceWorkspaceNameInFocusState(oldName: String, newName: String) {
 /// WINMUX_WORKSPACE env before accessing the global focus.
 @MainActor var focus: LiveFocus { _focus.live }
 
+@MainActor
+func recoverHiddenFocus() {
+    let current = focus
+    if current.workspace.isVisible {
+        if _focus.workspaceName != current.workspace.name { _ = setFocus(to: current) }
+        return
+    }
+    let monitor = current.workspace.workspaceMonitor
+    if current.windowOrNil == nil || !monitor.setActiveWorkspace(current.workspace) {
+        _ = monitor.activeWorkspace.focusWorkspace()
+    }
+}
+
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
     if _focus == newFocus.frozen {
         return newFocus.workspace.isVisible || newFocus.workspace.workspaceMonitor.setActiveWorkspace(newFocus.workspace)

@@ -68,11 +68,11 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
             workspace.refreshEmptyLifecycle()
         }
         winMuxWorkspaceState.pruneProjectWorkspaceIndexes()
-        repairInvalidVisibleWorkspaceAssignments()
-        rearrangeWorkspacesOnMonitors()
+        repairWorkspaceViewports()
         pruneEmptyWorkspaces()
         clearOrphanedWorkspaceSidebarLabels()
         ensureVisibleActiveProjectWorkspaces()
+        recoverHiddenFocus()
         checkWorkspaceHierarchyInvariants(requireActiveMonitorViewports: true)
     }
 
