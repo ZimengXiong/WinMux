@@ -145,6 +145,10 @@ class Window(Node):
     def focusable(self) -> bool:
         return self.parent is not None and self.parent.kind in ("workspace", "tiles")
 
+    @property
+    def fullscreen(self) -> bool:
+        return self.parent is not None and self.parent.kind == "fullscreen"
+
     def invalidate(self) -> None:
         self.generation += 1
         self.cached = None
@@ -240,6 +244,7 @@ class World:
         self.native_order: List[int] = []
         self.native_focused: Optional[int] = None
         self.last_native: Optional[int] = None
+        self.requested_native: Optional[int] = None
         self.return_target: Optional[Tuple[int, int, int]] = None
         self.observations: Dict[int, Tuple[str, int]] = {}
         self.drifted: Set[int] = set()
@@ -402,7 +407,9 @@ class World:
 
     def set_focus(self, live: Live) -> bool:
         window, workspace = live
+        requested = window.id if window is not None and window.fullscreen else None
         if self.focus.key() == self.frozen(live).key():
+            self.requested_native = requested or self.requested_native
             return self.visible(workspace) or self.set_active(self.monitor_of(workspace).point, workspace)
         old_window, old_workspace = self.live()
         if not self.set_active(self.monitor_of(workspace).point, workspace):
@@ -410,12 +417,27 @@ class World:
         if old_workspace is not workspace and old_window is not None:
             old_window.mark_recent()
         self.focus = self.frozen(live)
+        self.requested_native = requested
         if window is not None:
             window.mark_recent()
         return True
 
-    def focus_workspace(self, workspace: Workspace) -> bool:
-        return self.set_focus((workspace.focusable_window(), workspace))
+    def native_target(self) -> Optional[Window]:
+        window = self.attached(self.focus.window)
+        if (
+            window is not None
+            and window.fullscreen
+            and window.workspace().name == self.focus.workspace
+            and window.id in (self.requested_native, self.last_native)
+        ):
+            return window
+        return self.live()[0]
+
+    def focus_workspace(self, workspace: Workspace, or_fullscreen: bool = True) -> bool:
+        window = workspace.focusable_window()
+        if window is None and or_fullscreen:
+            window = workspace.fullscreen.most_recent_window()
+        return self.set_focus((window, workspace))
 
     def focus_window(self, window: Window) -> bool:
         workspace = window.workspace()
@@ -435,9 +457,6 @@ class World:
             isinstance(w, Window) and w.origin is not None and w.origin[1] == workspace.name
             for w in self.minimized.children
         )
-
-    def has_sidebar_windows(self, workspace: Workspace) -> bool:
-        return bool(workspace.root.windows() or workspace.floating)
 
     def ordinary_empty(self, workspace: Workspace) -> bool:
         return not self.has_windows(workspace) and workspace.name not in self.persistent
@@ -476,10 +495,9 @@ class World:
 
     def user_facing(self, workspace: Workspace) -> bool:
         return (
-            self.has_sidebar_windows(workspace)
+            self.has_windows(workspace)
             or self.visible(workspace)
             or workspace.name in self.persistent
-            or self.has_windows(workspace) and workspace.empty
             or self.retained_empty(workspace.project) is workspace
         )
 
@@ -604,7 +622,7 @@ class World:
                 replacement = self.pruned_focus_replacement(workspace)
             self.remove(workspace)
         if replacement is not None and self.live()[1] is not replacement:
-            self.focus_workspace(replacement)
+            self.focus_workspace(replacement, or_fullscreen=False)
 
     def pruned_focus_replacement(self, workspace: Workspace) -> Optional[Workspace]:
         shown = [w for w in self.all() if w is not workspace and self.visible(w)]
@@ -668,11 +686,11 @@ class World:
         window, workspace = self.live()
         if self.visible(workspace):
             if self.focus.workspace != workspace.name:
-                self.focus_workspace(workspace)
+                self.focus_workspace(workspace, or_fullscreen=False)
             return
         monitor = self.monitor_of(workspace)
         if window is None or not self.set_active(monitor.point, workspace):
-            self.focus_workspace(self.active(monitor))
+            self.focus_workspace(self.active(monitor), or_fullscreen=False)
 
     def refresh_model(self) -> None:
         self.reconcile()
@@ -699,7 +717,13 @@ class World:
                 if before_window is None and before_workspace.empty and target is not before_workspace:
                     self.return_target = (before_workspace.id, window.app, target.id)
             self.last_native = native_id
+        if window is not None and window.id == self.requested_native and window.workspace() is not None:
+            self.requested_native = None
         return window
+
+    def focus_restored(self, native: Optional[Window], could_focus: bool) -> None:
+        if native is not None and not could_focus and native.focusable and self.focus_window(native):
+            self.last_native = native.id
 
     def return_workspace(self, app: int) -> Optional[Workspace]:
         if self.return_target is None:
@@ -808,6 +832,17 @@ class World:
                 elif state == "minimized":
                     window.origin = (window.parent.kind, None)
                     window.bind(self.minimized)
+            elif state == "fullscreen":
+                if window.fullscreen:
+                    continue
+                home = window.workspace() or (self.existing(window.origin[1]) if window.origin[1] else None) or workspace
+                window.bind(home.fullscreen)
+                window.origin = (window.origin[0], home.name)
+            elif state == "minimized":
+                if window.parent is self.minimized:
+                    continue
+                window.origin = (window.origin[0], None)
+                window.bind(self.minimized)
             elif state == "normal":
                 kind, home = window.origin
                 window.origin = None
@@ -832,29 +867,32 @@ class World:
             "previous": self.previous,
             "fallback": None,
         }
-        window, workspace = self.live()
+        window, workspace = self.native_target(), self.live()[1]
         if window is not None:
             snapshot["fallback"] = self.frozen((workspace.focusable_window(window), workspace))
+        native = self.windows.get(self.native_focused) if self.native_focused is not None else None
+        could_focus = native is not None and native.workspace() is not None
         native = self.update_focus_cache()
         self.refresh_model()
         self.collect_dead(snapshot)
         self.reconcile()
         self.rearrange()
         self.normalize_native_state(stalled or set())
+        self.focus_restored(native, could_focus)
         self.refresh_model()
         self.layout()
-        focused = self.live()[0]
+        focused = self.native_target()
         if focused is not None and focused is not native and (native is None or native.focusable):
             self.native_focus(focused)
 
     def light(self, body: Callable[[], Any]) -> None:
         self.repair_before_session()
         self.update_focus_cache()
-        before = self.live()[0]
+        before = self.native_target()
         self.refresh_model()
         body()
         self.refresh_model()
-        after = self.live()[0]
+        after = self.native_target()
         if after is not None and after is not before:
             self.native_focus(after)
 
@@ -890,7 +928,7 @@ class World:
                 f"can't activate '{target.name}' while deleting '{workspace.name}'",
             )
         if self.live()[1] is workspace:
-            self.focus_workspace(target)
+            self.focus_workspace(target, or_fullscreen=False)
         self.labels.pop(workspace.name, None)
         self.remove(workspace)
         self.check_hierarchy()
@@ -920,10 +958,15 @@ class World:
                 child.bind(target.root)
             else:
                 for window in list(child.children):
-                    window.bind(target.fullscreen)
+                    self.move_fullscreen(window, target)
         for window in self.minimized.children:
             if isinstance(window, Window) and window.origin is not None and window.origin[1] == source.name:
                 window.origin = (window.origin[0], target.name)
+
+    def move_fullscreen(self, window: Window, target: Workspace) -> None:
+        window.bind(target.fullscreen)
+        if window.origin is not None:
+            window.origin = (window.origin[0], target.name)
 
     def switch_project(self, project: str, monitor: Monitor) -> Optional[Workspace]:
         remembered = self.by_id(self.viewport(monitor.point).last.get(project))
@@ -1140,6 +1183,8 @@ class World:
             return
         if window.parent.kind == "workspace":
             window.bind(target)
+        elif window.fullscreen:
+            self.move_fullscreen(window, target)
         else:
             window.bind(target.root)
 
