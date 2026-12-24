@@ -41,7 +41,7 @@ struct LayoutCommand: Command {
                     case .macosPopupWindowsContainer:
                         return false // Impossible
                     case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer:
-                        return io.err("Can't change layout for macOS minimized, fullscreen windows or windows or hidden apps. This behavior is subject to change")
+                        return io.err("Can't change layout for minimized, fullscreen, or hidden windows.")
                     case .tilingContainer:
                         return true // Nothing to do
                     case .workspace(let workspace):
@@ -69,7 +69,7 @@ struct LayoutCommand: Command {
             return true
         case .workspace, .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer,
              .macosPopupWindowsContainer, .macosHiddenAppsWindowsContainer:
-            return io.err("The window is non-tiling")
+            return io.err("This window isn't tiled.")
     }
 }
 

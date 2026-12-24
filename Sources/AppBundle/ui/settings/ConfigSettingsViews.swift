@@ -24,7 +24,7 @@ struct ShortcutBehaviorSettingsView: View {
                 SettingsToggle("Unhide macOS-hidden apps", isOn: $automaticallyUnhideMacosHiddenApps, help: "Restore apps macOS has hidden when they receive focus.") { persistRootBool("automatically-unhide-macos-hidden-apps", automaticallyUnhideMacosHiddenApps) }
             }
             SettingsSection("Window pairs") {
-                SettingsToggle("Double-sided windows", isOn: $doubleSidedWindows, help: "Replace two-window tab strips with two sides. Option-click anywhere in the window or press Option-Tab to flip.") {
+                SettingsToggle("Double-sided windows", isOn: $doubleSidedWindows, help: "Flip between two windows instead of showing a tab strip.") {
                     var settings = ExperimentalUISettings()
                     settings.doubleSidedWindows = doubleSidedWindows
                     if doubleSidedWindows {
@@ -35,7 +35,7 @@ struct ShortcutBehaviorSettingsView: View {
                     }
                     scheduleRefreshSession(.menuBarButton)
                 }
-                Text("Option-click anywhere in the window or press Option-Tab to flip between two windows. Three or more windows use tabs. Window tabs must be enabled. Rotation uses Screen Recording access and respects Reduce Motion.")
+                Text("Option-click or press Option-Tab to flip a pair of windows. Three or more use tabs. Needs Show tab strips on; flip animation uses Screen Recording and respects Reduce Motion.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -44,11 +44,11 @@ struct ShortcutBehaviorSettingsView: View {
             SettingsSection("Interaction") {
                 SettingsToggle("Shake to toggle tiling", isOn: $enableShakeToToggleTiling, help: "Shake a window by its title bar to switch between floating and tiled.") { persistRootBool("enable-shake-to-toggle-tiling", enableShakeToToggleTiling) }
                 SettingsToggle("Flatten matching containers", isOn: $flattenContainers, help: "Simplify adjacent containers with the same layout orientation.") { persistRootBool("enable-normalization-flatten-containers", flattenContainers) }
-                SettingsToggle("Normalize nested orientations", isOn: $normalizeNestedContainers, help: "Avoid nested tiled containers with the same orientation.") { persistRootBool("enable-normalization-opposite-orientation-for-nested-containers", normalizeNestedContainers) }
+                SettingsToggle("Normalize nested orientations", isOn: $normalizeNestedContainers, help: "Avoid nested splits running the same direction.") { persistRootBool("enable-normalization-opposite-orientation-for-nested-containers", normalizeNestedContainers) }
             }
             SettingsSection("Startup") {
                 SettingsToggle("Start at login", isOn: $startAtLogin, help: "Launch WinMux after you sign in.") { persistRootBool("start-at-login", startAtLogin) }
-                SettingsToggle("Reload config when it changes", isOn: $autoReloadConfig, help: "Apply valid edits saved from another editor automatically.") { persistRootBool("auto-reload-config", autoReloadConfig) }
+                SettingsToggle("Reload config when it changes", isOn: $autoReloadConfig, help: "Automatically apply valid changes saved in another editor.") { persistRootBool("auto-reload-config", autoReloadConfig) }
             }
             SettingsSection("Default layout") {
                 SettingsPicker("Root layout", selection: $defaultLayout, help: "Used for new workspaces.") {
@@ -112,7 +112,7 @@ struct ShortcutAppearanceSettingsView: View {
     var body: some View {
         SettingsScrollView {
             SettingsSection("Chrome") {
-                SettingsPicker("Style", selection: $chromeStyle, help: "Apply Liquid Glass or an opaque solid color to the sidebar, tab groups, and switcher. Settings keep their own appearance.") {
+                SettingsPicker("Style", selection: $chromeStyle, help: "Use Liquid Glass or a solid color for the sidebar, tab strips, and switcher.") {
                     Text("Liquid Glass").tag(ChromeStyle.liquidGlass)
                     Text("Solid color").tag(ChromeStyle.solid)
                 } onChange: { persist("workspace-sidebar", "chrome-style", "'\(chromeStyle.rawValue)'") }
@@ -126,9 +126,9 @@ struct ShortcutAppearanceSettingsView: View {
             }
             SettingsSection("Sidebar") {
                 SettingsToggle("Show sidebar", isOn: $sidebarEnabled, help: "Show the workspace rail on configured displays.") { sidebarBool("enabled", sidebarEnabled) }
-                SettingsToggle("Focus sidebar monitor only", isOn: $sidebarFocusEnabled, help: "Show the sidebar only on the focused monitor when monitor scope allows it.") { sidebarBool("enable-focus", sidebarFocusEnabled) }
-                SettingsToggle("Keep sidebar above Dock", isOn: $sidebarStayOnTop, help: "Keep the sidebar above the Dock. Turn this off to let the Dock appear over it.") { sidebarBool("stay-on-top", sidebarStayOnTop) }
-                SettingsToggle("Reveal sidebar at the display edge", isOn: $sidebarAutoHide, help: "Hide the compact rail until the pointer reaches the left edge.") { sidebarBool("auto-hide", sidebarAutoHide) }
+                SettingsToggle("Focus sidebar monitor only", isOn: $sidebarFocusEnabled, help: "Allow choosing the Focused display option in the sidebar.") { sidebarBool("enable-focus", sidebarFocusEnabled) }
+                SettingsToggle("Keep sidebar above Dock", isOn: $sidebarStayOnTop, help: "Keep the sidebar above the Dock, or turn off to let the Dock overlap it.") { sidebarBool("stay-on-top", sidebarStayOnTop) }
+                SettingsToggle("Reveal sidebar at the display edge", isOn: $sidebarAutoHide, help: "Hide the sidebar until you move the pointer to the left edge.") { sidebarBool("auto-hide", sidebarAutoHide) }
                 SettingsToggle("Keep sidebar expanded", isOn: $sidebarAlwaysExpanded, help: "Reserve the full sidebar width for tiled windows.") { sidebarBool("always-expanded", sidebarAlwaysExpanded) }
                 SettingsStepper("Expanded width", value: $sidebarWidth, range: 120...480, help: "Width of the fully expanded sidebar.") { sidebarInt("width", sidebarWidth) }
                 SettingsStepper("Collapsed width", value: $collapsedWidth, range: 28...120, help: "Width of the compact sidebar rail.") { sidebarInt("collapsed-width", collapsedWidth) }
@@ -309,7 +309,7 @@ private struct SettingsSolidColorPalette: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Solid color")
-            Text("Choose an opaque chrome color.")
+            Text("Choose a solid color for WinMux surfaces.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LazyVGrid(columns: columns, spacing: 8) {
@@ -375,7 +375,7 @@ private func persistSettingsConfig(section: String?, key: String, renderedValue:
             }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try updated.write(to: url, atomically: true, encoding: .utf8)
-            guard try await reloadConfig(forceConfigUrl: url) else { throw NSError(domain: "WinMux", code: 1, userInfo: [NSLocalizedDescriptionKey: "Saved the setting, but could not reload the config."]) }
+            guard try await reloadConfig(forceConfigUrl: url) else { throw NSError(domain: "WinMux", code: 1, userInfo: [NSLocalizedDescriptionKey: "Saved, but couldn't reload your config."]) }
             model.reload()
             WorkspaceSidebarPanel.refreshAll()
         } catch { model.errorMessage = error.localizedDescription }

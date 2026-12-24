@@ -17,7 +17,7 @@ private let winmuxNewIssueURL = "https://github.com/zimengxiong/winmux/issues/ne
             let shortIdentification = "\(winMuxAppName) v\(winMuxAppVersion) \(gitShortHash)"
             let identification      = "\(winMuxAppName) v\(winMuxAppVersion) \(gitHash)"
         Text(shortIdentification)
-        Button("Copy to clipboard") { identification.copyToClipboard() }
+        Button("Copy to Clipboard") { identification.copyToClipboard() }
             .keyboardShortcut("C", modifiers: .command)
         Divider()
         Button(viewModel.isEnabled ? "Disable" : "Enable") {
@@ -37,7 +37,7 @@ private let winmuxNewIssueURL = "https://github.com/zimengxiong/winmux/issues/ne
         Button("GitHub Repository") {
             openURLString(winmuxRepositoryURL)
         }
-        Button("File an issue...") {
+        Button("File an Issue…") {
             openURLString(winmuxNewIssueURL)
         }
         Button("Quit \(winMuxAppName)") {
@@ -68,7 +68,7 @@ public final class WinMuxAppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor @ViewBuilder
 func openConfigButton(showShortcutGroup: Bool = false) -> some View {
-    let button = Button("Open config") {
+    let button = Button("Open Config") {
         switch findCustomConfigUrl() {
             case .file(let url):
                 NSWorkspace.shared.open(url)
@@ -89,7 +89,7 @@ func openConfigButton(showShortcutGroup: Bool = false) -> some View {
 @MainActor @ViewBuilder
 func reloadConfigButton(showShortcutGroup: Bool = false) -> some View {
     if let token: RunSessionGuard = .isServerEnabled {
-        let button = Button("Reload config") {
+        let button = Button("Reload Config") {
             Task {
                 try await runLightSession(.menuBarButton, token) { _ = try await reloadConfig() }
             }

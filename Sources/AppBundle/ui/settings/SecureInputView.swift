@@ -46,7 +46,7 @@ struct SecureInputView: View {
     @State var isMinimized: Bool = true
 
     private var secureInputMessage: Text {
-        let message = Text("WinMux cannot respond to keyboard shortcuts while **Secure Input** is active. **Secure Input** is a macOS security feature that prevents applications from reading keyboard events.")
+        let message = Text("Keyboard shortcuts are paused while **Secure Input** is on. macOS uses it to keep apps from reading keystrokes.")
         guard let owner = secureInputOwnerName() else { return message }
         return message + Text(" Active in ") + Text(verbatim: owner).bold() + Text(".")
     }
