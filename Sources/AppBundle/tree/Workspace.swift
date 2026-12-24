@@ -9,7 +9,6 @@ struct WorkspaceProject: Hashable, Identifiable {
     let name: String
     let order: Int
     var workspaceOrder: [WorkspaceId] = []
-    var linkedViewportIds: Set<MonitorViewportId> = []
 }
 
 enum WorkspaceMutationError: LocalizedError {

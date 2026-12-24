@@ -27,7 +27,12 @@ struct ShortcutBehaviorSettingsView: View {
                 SettingsToggle("Double-sided windows", isOn: $doubleSidedWindows, help: "Replace two-window tab strips with two sides. Option-click anywhere in the window or press Option-Tab to flip.") {
                     var settings = ExperimentalUISettings()
                     settings.doubleSidedWindows = doubleSidedWindows
-                    if doubleSidedWindows { requestScreenRecordingPermissionsIfNeeded() }
+                    if doubleSidedWindows {
+                        requestScreenRecordingPermissionsIfNeeded()
+                        DoubleSidedWindowGesture.shared.install()
+                    } else {
+                        DoubleSidedWindowGesture.shared.uninstall()
+                    }
                     scheduleRefreshSession(.menuBarButton)
                 }
                 Text("Option-click anywhere in the window or press Option-Tab to flip between two windows. Three or more windows use tabs. Window tabs must be enabled. Rotation uses Screen Recording access and respects Reduce Motion.")
@@ -162,80 +167,6 @@ struct ShortcutAppearanceSettingsView: View {
     private func persist(_ section: String?, _ key: String, _ value: String) { persistSettingsConfig(section: section, key: key, renderedValue: value, model: model) }
 }
 
-struct ShortcutAutomationSettingsView: View {
-    @ObservedObject var model: ShortcutSettingsModel
-    @State private var workspaceCommands = ""
-    @State private var focusCommands = ""
-    @State private var monitorCommands = ""
-    @State private var modeCommands = ""
-    @State private var configurationText = ""
-
-    var body: some View {
-        SettingsScrollView {
-            SettingsSection("Event actions") {
-                SettingsMultilineField("On workspace change", text: $workspaceCommands, help: "One command per line. Commands run after changing workspaces.") { saveCommands("exec-on-workspace-change", workspaceCommands) }
-                SettingsMultilineField("On focus change", text: $focusCommands, help: "One command per line. Commands run after the focused window changes.") { saveCommands("on-focus-changed", focusCommands) }
-                SettingsMultilineField("On focused monitor change", text: $monitorCommands, help: "One command per line. Commands run after the active display changes.") { saveCommands("on-focused-monitor-changed", monitorCommands) }
-                SettingsMultilineField("On mode change", text: $modeCommands, help: "One command per line. Commands run after a mode changes.") { saveCommands("on-mode-changed", modeCommands) }
-            }
-            SettingsSection("Advanced rules") {
-                Text("Window-detected rules, execution environment variables, key remapping, custom modes, tap bindings, sequence bindings, and workspace-to-monitor assignments are all available below as TOML blocks. This keeps their variable-length rules editable without hiding any option.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                Button("Load all advanced rules") { configurationText = currentSettingsConfigText() }
-                    .padding(.horizontal, 12)
-                TextEditor(text: $configurationText)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(minHeight: 260)
-                    .padding(8)
-                    .background(Color(nsColor: .textBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .padding(.horizontal, 12)
-                HStack {
-                    Button("Validate rules") { validate() }
-                    Button("Save all advanced rules") { saveAll() }
-                        .keyboardShortcut("s", modifiers: [.command, .option])
-                }
-                .padding(12)
-            }
-        }
-        .task { loadCommands() }
-        .id(model.settingsRevision)
-    }
-
-    private func loadCommands() {
-        workspaceCommands = config.execOnWorkspaceChange.joined(separator: "\n")
-        focusCommands = config.onFocusChanged.map { $0.args.description }.joined(separator: "\n")
-        monitorCommands = config.onFocusedMonitorChanged.map { $0.args.description }.joined(separator: "\n")
-        modeCommands = config.onModeChanged.map { $0.args.description }.joined(separator: "\n")
-    }
-
-    private func saveCommands(_ key: String, _ commands: String) {
-        persistSettingsConfig(section: nil, key: key, renderedValue: tomlStringArray(commands), model: model)
-    }
-
-    private func validate() {
-        let errors = parseConfig(configurationText).errors
-        model.errorMessage = errors.isEmpty ? nil : errors.map(\.description).joined(separator: "\n\n")
-    }
-
-    private func saveAll() {
-        let errors = parseConfig(configurationText).errors
-        guard errors.isEmpty else { model.errorMessage = errors.map(\.description).joined(separator: "\n\n"); return }
-        Task { @MainActor in
-            do {
-                let url = preferredEditableConfigUrl()
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try configurationText.write(to: url, atomically: true, encoding: .utf8)
-                guard try await reloadConfig(forceConfigUrl: url) else { throw NSError(domain: "WinMux", code: 1, userInfo: [NSLocalizedDescriptionKey: "Saved the rules, but could not reload the config."]) }
-                model.reload()
-            } catch { model.errorMessage = error.localizedDescription }
-        }
-    }
-}
-
 private struct SettingsScrollView<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
@@ -343,12 +274,6 @@ private struct SettingsTextField: View {
         .frame(minHeight: 42)
         .help(help)
     }
-}
-
-private struct SettingsMultilineField: View {
-    let title: String; @Binding var text: String; let help: String; let save: () -> Void
-    init(_ title: String, text: Binding<String>, help: String, save: @escaping () -> Void) { self.title = title; _text = text; self.help = help; self.save = save }
-    var body: some View { VStack(alignment: .leading, spacing: 5) { Text(title); Text(help).font(.caption).foregroundStyle(.secondary); TextEditor(text: $text).font(.system(size: 12, design: .monospaced)).frame(minHeight: 50).overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(nsColor: .separatorColor))); Button("Apply") { save() }.controlSize(.small) }.padding(12) }
 }
 
 private struct SettingsPicker<Selection: Hashable, Content: View>: View {
@@ -501,10 +426,4 @@ private func settingsConstantValue(_ value: DynamicConfigValue<Int>) -> Int {
         case .constant(let value): value
         case .perMonitor(_, let `default`): `default`
     }
-}
-
-@MainActor
-private func currentSettingsConfigText() -> String {
-    let url = preferredEditableConfigUrl()
-    return (try? String(contentsOf: url, encoding: .utf8)) ?? starterConfigText()
 }

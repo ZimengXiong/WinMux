@@ -21,7 +21,7 @@ final class DoubleSidedWindowGesture {
     private var pending: (windowId: UInt32, down: CGEvent)?
 
     func install() {
-        guard tap == nil else { return }
+        guard tap == nil, ExperimentalUISettings().doubleSidedWindows else { return }
         let mask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown, .keyUp].reduce(CGEventMask(0)) {
             $0 | (1 << ($1 as CGEventType).rawValue)
         }
@@ -37,6 +37,19 @@ final class DoubleSidedWindowGesture {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    func uninstall() {
+        if let source {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        if let tap {
+            CFMachPortInvalidate(tap)
+        }
+        source = nil
+        tap = nil
+        pending = nil
+        isTabHeld = false
     }
 
     func handle(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Bool {
@@ -123,8 +136,11 @@ final class DoubleSidedWindowGesture {
         AXUIElementSetMessagingTimeout(element, 0.05)
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-              let id = (focused as! AXUIElement).containingWindowId(),
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return nil }
+        let focusedElement = focused as! AXUIElement
+        AXUIElementSetMessagingTimeout(focusedElement, 1.0)
+        guard let id = focusedElement.containingWindowId(),
               let window = Window.get(byId: id),
               let group = window.nearestWindowTabGroup,
               group.usesDoubleSidedWindows, group.tabActiveWindow === window

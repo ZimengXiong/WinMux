@@ -6,12 +6,9 @@ public final class TrayMenuModel: ObservableObject {
 
     init() {}
 
-    @Published var trayText: String = ""
-    @Published var trayItems: [TrayItem] = []
     /// Is "layouting" enabled
     @Published var isEnabled: Bool = true
     @Published var isMenuBarIconVisible: Bool = true
-    @Published var workspaces: [WorkspaceViewModel] = []
     @Published var workspaceSidebarWorkspaces: [WorkspaceSidebarWorkspaceViewModel] = []
     @Published var workspaceSidebarProjects: [WorkspaceSidebarProjectViewModel] = []
     @Published var workspaceSidebarActiveProjectId: WorkspaceProjectId = workspaceProjectDefaultId
@@ -57,32 +54,4 @@ extension ObservableObject {
     }
 }
 
-@MainActor func updateTrayText() {
-    let focus = focus
-    TrayMenuModel.shared.setIfChanged(\.trayText, activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased()))" } ?? "A")
-    let workspaces = userFacingWorkspaces(Workspace.all, focusedWorkspace: focus.workspace).filter {
-        $0.projectId == activeWorkspaceProjectId(for: $0.workspaceMonitor)
-    }.map {
-        let apps = $0.allLeafWindowsRecursive.map { $0.app.name?.takeIf { !$0.isEmpty } }.filterNotNil().toSet()
-        let dash = " - "
-        let suffix = switch true {
-            case !apps.isEmpty: dash + apps.sorted().joinTruncating(separator: ", ", length: 25)
-            default: ""
-        }
-        let hasFullscreenWindows = $0.allLeafWindowsRecursive.contains { $0.isFullscreen }
-        return WorkspaceViewModel(
-            name: $0.name,
-            displayName: workspaceDisplayName($0.name),
-            suffix: suffix,
-            isFocused: focus.workspace == $0,
-            isEffectivelyEmpty: !workspaceHasSidebarVisibleWindows($0),
-            isVisible: $0.isVisible,
-            hasFullscreenWindows: hasFullscreenWindows,
-        )
-    }
-    TrayMenuModel.shared.setIfChanged(\.workspaces, workspaces)
-    let items = activeMode?.takeIf { $0 != mainModeId }?.first.map {
-        TrayItem(type: .mode, name: $0.uppercased(), isActive: true, hasFullscreenWindows: false)
-    }.map { [$0] } ?? []
-    TrayMenuModel.shared.setIfChanged(\.trayItems, items)
-}
+@MainActor func updateTrayText() {}

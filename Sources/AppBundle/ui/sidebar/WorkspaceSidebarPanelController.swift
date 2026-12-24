@@ -102,9 +102,29 @@ final class WorkspaceSidebarPanel: NSPanelHud {
             panel.syncModelFromShared()
             panel.refresh(on: monitor)
         }
+        let connectedMonitorScopeIds = Set(sortedMonitors.map { workspaceSidebarMonitorScopeId(for: $0) })
         for (scopeId, panel) in panelsByMonitorScopeId where !activeMonitorScopeIds.contains(scopeId) {
             panel.resetHiddenSidebarState()
+            if !connectedMonitorScopeIds.contains(scopeId) {
+                panel.tearDown()
+                panelsByMonitorScopeId[scopeId] = nil
+            }
         }
+    }
+
+    private func tearDown() {
+        cancelExpansionWork()
+        endInlineTextEditing()
+        for monitor in commandMouseUnlockMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        commandMouseUnlockMonitors = []
+        for observer in menuTrackingObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        menuTrackingObservers = []
+        contentView = nil
+        close()
     }
 
     static func syncVisiblePanelModelsFromShared() {
@@ -119,10 +139,7 @@ final class WorkspaceSidebarPanel: NSPanelHud {
         // changed. workspaceSidebarVisibleWidth/isWorkspaceSidebarExpanded are panel-local and
         // never synced. experimentalUISettings is stateless (reads UserDefaults live) and only
         // the menu bar label observes it, so it isn't synced either.
-        viewModel.setIfChanged(\.trayText, TrayMenuModel.shared.trayText)
-        viewModel.setIfChanged(\.trayItems, TrayMenuModel.shared.trayItems)
         viewModel.setIfChanged(\.isEnabled, TrayMenuModel.shared.isEnabled)
-        viewModel.setIfChanged(\.workspaces, TrayMenuModel.shared.workspaces)
         viewModel.setIfChanged(\.workspaceSidebarWorkspaces, TrayMenuModel.shared.workspaceSidebarWorkspaces)
         viewModel.setIfChanged(\.workspaceSidebarProjects, TrayMenuModel.shared.workspaceSidebarProjects)
         viewModel.setIfChanged(\.workspaceSidebarActiveProjectId, resolvedLocalActiveProjectId())

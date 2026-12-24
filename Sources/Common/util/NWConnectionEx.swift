@@ -50,8 +50,10 @@ extension NWConnection {
                 receive(minimumIncompleteLength: remaining, maximumLength: remaining) { data, context, isComplete, error in
                     if let error {
                         cont.resume(returning: .failure(error))
+                    } else if let data, !data.isEmpty {
+                        cont.resume(returning: .success(data))
                     } else {
-                        cont.resume(returning: .success(data ?? Data()))
+                        cont.resume(returning: .failure(.posix(.ECONNRESET)))
                     }
                 }
             }

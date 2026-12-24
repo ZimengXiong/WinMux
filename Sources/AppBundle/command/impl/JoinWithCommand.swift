@@ -15,6 +15,10 @@ struct JoinWithCommand: Command {
             return io.err("No windows in the specified direction")
         }
         let joinWithTarget = parent.children[ownIndex + direction.focusOffset]
+        if let container = joinWithTarget as? TilingContainer {
+            currentWindow.bind(to: container, adaptiveWeight: WEIGHT_AUTO, index: direction.isPositive ? 0 : INDEX_BIND_LAST)
+            return true
+        }
         let prevBinding = joinWithTarget.unbindFromParent()
         let newParent = TilingContainer(
             parent: parent,

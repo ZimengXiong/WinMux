@@ -12,7 +12,9 @@ func parseCommand(_ raw: String) -> ParsedCmd<any Command> {
 }
 
 func parseCommand(_ args: [String]) -> ParsedCmd<any Command> {
-    parseCmdArgs(args.slice).map { $0.toCommand() }
+    parseCmdArgs(args.slice)
+        .filterNot("Command 'subscribe' cannot be used in config") { $0 is SubscribeCmdArgs }
+        .map { $0.toCommand() }
 }
 
 func expectedActualTypeError(expected: TOMLType, actual: TOMLType) -> String {

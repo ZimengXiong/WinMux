@@ -6,12 +6,14 @@ public struct LayoutCmdArgs: CmdArgs {
         allowInConfig: true,
         help: layout_help_generated,
         flags: [
+            "--fail-if-noop": trueBoolFlag(\.failIfNoop),
             "--window-id": optionalWindowIdFlag(),
         ],
         posArgs: [newMandatoryPosArgParser(\.toggleBetween, parseToggleBetween, placeholder: LayoutDescription.unionLiteral)],
     )
 
     public var toggleBetween: Lateinit<[LayoutDescription]> = .uninitialized
+    public var failIfNoop: Bool = false
 
     public init(rawArgs: [String], toggleBetween: [LayoutDescription]) {
         self.commonState = .init(rawArgs.slice)

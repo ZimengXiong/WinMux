@@ -3,7 +3,7 @@ import Carbon
 import SwiftUI
 
 private let iconSize = CGSize(width: 50, height: 50)
-private let textSize = CGSize(width: 440, height: 110)
+private let textSize = CGSize(width: 440, height: 130)
 
 public final class SecureInputPanel: NSPanelHud {
     @MainActor public static var shared: SecureInputPanel = SecureInputPanel()
@@ -45,6 +45,12 @@ public final class SecureInputPanel: NSPanelHud {
 struct SecureInputView: View {
     @State var isMinimized: Bool = true
 
+    private var secureInputMessage: Text {
+        let message = Text("WinMux cannot respond to keyboard shortcuts while **Secure Input** is active. **Secure Input** is a macOS security feature that prevents applications from reading keyboard events.")
+        guard let owner = secureInputOwnerName() else { return message }
+        return message + Text(" Active in ") + Text(verbatim: owner).bold() + Text(".")
+    }
+
     var body: some View {
         ZStack(alignment: .center) {
             GlassSurface(shape: RoundedRectangle(cornerRadius: RadiusToken.section, style: .continuous))
@@ -54,7 +60,7 @@ struct SecureInputView: View {
                     .aspectRatio(contentMode: .fit)
                     .padding(6)
             } else {
-                Text("WinMux cannot respond to keyboard shortcuts while **Secure Input** is active. **Secure Input** is a macOS security feature that prevents applications from reading keyboard events.")
+                secureInputMessage
                     .font(.title3)
                     .padding(10)
             }
@@ -73,4 +79,12 @@ struct SecureInputView: View {
             height: isMinimized ? iconSize.height : textSize.height,
         )
     }
+}
+
+private func secureInputOwnerName() -> String? {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+          let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value,
+          pid > 0
+    else { return nil }
+    return NSRunningApplication(processIdentifier: pid)?.localizedName ?? "process \(pid)"
 }
