@@ -1,15 +1,97 @@
 import AppKit
+import os
+
+struct AxFrameRecord: Sendable {
+    var requestedTopLeft: CGPoint?
+    var requestedSize: CGSize?
+    var observed: Rect?
+    var isSizeAcknowledged: Bool
+    var requestSerial: UInt64
+    var writtenAt: ContinuousClock.Instant
+}
+
+enum AxFrameRecords {
+    private struct Entry: Sendable {
+        var record: AxFrameRecord? = nil
+        var latestRequestSerial: UInt64 = 0
+    }
+
+    private static let entries = OSAllocatedUnfairLock(initialState: [UInt32: Entry]())
+
+    static subscript(windowId: UInt32) -> AxFrameRecord? {
+        get { entries.withLock { $0[windowId]?.record } }
+        set { entries.withLock { $0[windowId, default: Entry()].record = newValue } }
+    }
+
+    static func registerRequest(_ windowId: UInt32) -> UInt64 {
+        entries.withLock {
+            $0[windowId, default: Entry()].latestRequestSerial += 1
+            return $0[windowId, default: Entry()].latestRequestSerial
+        }
+    }
+
+    static func hasPendingRequest(_ windowId: UInt32) -> Bool {
+        entries.withLock {
+            guard let entry = $0[windowId], entry.latestRequestSerial > 0 else { return false }
+            return entry.record?.requestSerial != entry.latestRequestSerial
+        }
+    }
+
+    static func remove(_ windowId: UInt32) {
+        entries.withLock { $0[windowId] = nil }
+    }
+}
+
+extension AXUIElement {
+    func getMultiple(_ keys: [String]) -> [String: AnyObject] {
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+              let values = raw.map({ $0 as [AnyObject] }), values.count == keys.count
+        else { return [:] }
+        var result: [String: AnyObject] = [:]
+        for (key, value) in zip(keys, values) where !isMissingAxValue(value) {
+            result[key] = value
+        }
+        return result
+    }
+
+    func getFrame() -> Rect? {
+        getMultiple([Ax.topLeftCornerAttr.key, Ax.sizeAttr.key]).frame
+    }
+}
+
+private func isMissingAxValue(_ value: AnyObject) -> Bool {
+    value is NSNull || CFGetTypeID(value) == AXValueGetTypeID() && AXValueGetType(value as! AXValue) == .axError
+}
+
+extension [String: AnyObject] {
+    var frame: Rect? {
+        guard let topLeft = self[Ax.topLeftCornerAttr.key].flatMap(Ax.topLeftCornerAttr.getter),
+              let size = self[Ax.sizeAttr.key].flatMap(Ax.sizeAttr.getter)
+        else { return nil }
+        return Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
+    }
+}
 
 final class AxWindow {
     let windowId: UInt32
     let ax: AXUIElement
     private let axSubscriptions: [AxSubscription]
 
+    var frameRecord: AxFrameRecord? {
+        get { AxFrameRecords[windowId] }
+        set { AxFrameRecords[windowId] = newValue }
+    }
+
     private init(windowId: UInt32, _ ax: AXUIElement, _ axSubscriptions: [AxSubscription]) {
         self.windowId = windowId
         self.ax = ax
         assert(!axSubscriptions.isEmpty)
         self.axSubscriptions = axSubscriptions
+    }
+
+    deinit {
+        AxFrameRecords.remove(windowId)
     }
 
     static func new(windowId: UInt32, _ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> AxWindow? {

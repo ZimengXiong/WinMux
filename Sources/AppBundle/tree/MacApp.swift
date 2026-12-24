@@ -16,6 +16,7 @@ final class MacApp: AbstractApp {
     /// timeout (and then acting as if no window were focused at all).
     private let axAppFastTimeout: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
+    private let enhancedUserInterface: EnhancedUserInterfaceHold
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private var windowsCount = 0
     var lastNativeFocusedWindowId: UInt32? = nil
@@ -37,6 +38,7 @@ final class MacApp: AbstractApp {
         self.axApp = .init(axApp)
         self.axAppFastTimeout = .init(axAppFastTimeout)
         self.pid = nsApp.processIdentifier
+        self.enhancedUserInterface = EnhancedUserInterfaceHold(pid: nsApp.processIdentifier, self.axApp)
         self.rawAppBundleId = nsApp.bundleIdentifier
         self.appId = nsApp.bundleIdentifier.flatMap { KnownBundleId.init(rawValue: $0) }
         assert(!axSubscriptions.isEmpty)
@@ -220,15 +222,18 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: UInt32, _ topLeft: CGPoint?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId) { [axApp] window, job in
-            try setFrame(window, app: axApp.threadGuarded, topLeft, size, job)
+        let requestSerial = AxFrameRecords.registerRequest(windowId)
+        setFrameJobs[windowId] = withAxWindowAsync(windowId) { [enhancedUserInterface] window, job in
+            try setFrame(window, enhancedUserInterface, topLeft, size, requestSerial: requestSerial, job)
         }
     }
 
     func setAxFrameBlocking(_ windowId: UInt32, _ topLeft: CGPoint?, _ size: CGSize?) async throws {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        try await withWindow(windowId) { [axApp] window, job in
-            try setFrame(window, app: axApp.threadGuarded, topLeft, size, job)
+        let requestSerial = AxFrameRecords.registerRequest(windowId)
+        try await withAxWindow(windowId) { [enhancedUserInterface] window, job in
+            defer { enhancedUserInterface.restore() }
+            try setFrame(window, enhancedUserInterface, topLeft, size, requestSerial: requestSerial, job)
         }
     }
 
@@ -252,9 +257,7 @@ final class MacApp: AbstractApp {
 
     func getAxRect(_ windowId: UInt32) async throws -> Rect? {
         try await withWindow(windowId) { window, job in
-            guard let topLeftCorner = window.get(Ax.topLeftCornerAttr) else { return nil }
-            guard let size = window.get(Ax.sizeAttr) else { return nil }
-            return Rect(topLeftX: topLeftCorner.x, topLeftY: topLeftCorner.y, width: size.width, height: size.height)
+            window.getFrame()
         }
     }
 
@@ -445,7 +448,8 @@ final class MacApp: AbstractApp {
             job.cancel()
         }
         setFrameJobs = [:]
-        thread?.runInLoopAsync { [windows, appAxSubscriptions, axApp, axAppFastTimeout] job in
+        thread?.runInLoopAsync { [windows, appAxSubscriptions, axApp, axAppFastTimeout, enhancedUserInterface] job in
+            enhancedUserInterface.destroy()
             appAxSubscriptions.destroy() // Destroy AX objects in reverse order of their creation
             windows.destroy()
             axAppFastTimeout.destroy()
@@ -456,16 +460,24 @@ final class MacApp: AbstractApp {
     }
 
     private func withWindow<T>(_ windowId: UInt32, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> T?) async throws -> T? {
-        try await thread?.runInLoop { [windows] job in
-            guard let window = windows.threadGuarded[windowId] else { return nil }
-            return try body(window.ax, job)
-        }
+        try await withAxWindow(windowId) { window, job in try body(window.ax, job) }
     }
 
     private func withWindowAsync(_ windowId: UInt32, _ body: @Sendable @escaping (AXUIElement, RunLoopJob) throws -> ()) -> RunLoopJob {
+        withAxWindowAsync(windowId) { window, job in try body(window.ax, job) }
+    }
+
+    private func withAxWindow<T>(_ windowId: UInt32, _ body: @Sendable @escaping (AxWindow, RunLoopJob) throws -> T?) async throws -> T? {
+        try await thread?.runInLoop { [windows] job in
+            guard let window = windows.threadGuarded[windowId] else { return nil }
+            return try body(window, job)
+        }
+    }
+
+    private func withAxWindowAsync(_ windowId: UInt32, _ body: @Sendable @escaping (AxWindow, RunLoopJob) throws -> ()) -> RunLoopJob {
         thread?.runInLoopAsync { [windows] job in
             guard let window = windows.threadGuarded[windowId] else { return }
-            try? body(window.ax, job)
+            try? body(window, job)
         } ?? .cancelled
     }
 }

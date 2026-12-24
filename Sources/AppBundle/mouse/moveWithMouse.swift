@@ -8,9 +8,24 @@ import Common
 func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let windowId = ax.containingWindowId()
     let notif = notif as String
+    let echoedRect = ownFrameEcho(windowId: windowId, ax, notif: notif)
     Task { @MainActor in
+        if recordOwnFrameEcho(windowId: windowId, echoedRect) { return }
         await handleMovedEvent(windowId: windowId, notif: notif)
     }
+}
+
+@MainActor
+func recordOwnFrameEcho(windowId: UInt32?, _ rect: Rect?) -> Bool {
+    guard let windowId, let rect,
+          !WindowMouseInteractionOpacityController.shared.shouldSuppressObserverEvent(windowId: windowId),
+          let window = Window.get(byId: windowId),
+          window.layoutReason == .standard
+    else { return false }
+    let isCurrent = !AxFrameRecords.hasPendingRequest(windowId) &&
+        AxFrameRecords[windowId].map { isOwnFrame(rect, $0) } == true
+    window.recordAuthoritativeActualRect(isCurrent ? rect : nil)
+    return true
 }
 
 @MainActor
