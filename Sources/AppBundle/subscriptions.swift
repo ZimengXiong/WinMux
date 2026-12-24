@@ -2,9 +2,11 @@ import Common
 import Foundation
 import Network
 
+private let maxQueuedEventsPerSubscriber = 256
+
 private struct Subscriber {
-    let connection: NWConnection
     let events: Set<ServerEventType>
+    let queue: AsyncStream<ServerEvent>.Continuation
 }
 
 @MainActor private var subscribers: [UniqueToken: Subscriber] = [:]
@@ -12,8 +14,12 @@ private struct Subscriber {
 @MainActor
 func handleSubscribeAndWaitTillError(_ connection: NWConnection, _ args: SubscribeCmdArgs) async {
     let id = UniqueToken()
-    subscribers[id] = Subscriber(connection: connection, events: args.events)
-    defer { subscribers.removeValue(forKey: id) }
+    let (queuedEvents, queue) = AsyncStream<ServerEvent>.makeStream(bufferingPolicy: .bufferingNewest(maxQueuedEventsPerSubscriber))
+    subscribers[id] = Subscriber(events: args.events, queue: queue)
+    defer {
+        subscribers.removeValue(forKey: id)
+        queue.finish()
+    }
     if args.sendInitial {
         let f = focus
         for eventType in args.events {
@@ -32,11 +38,18 @@ func handleSubscribeAndWaitTillError(_ connection: NWConnection, _ args: Subscri
                     )
                 case .windowDetected, .bindingTriggered: continue
             }
+            queue.yield(event)
+        }
+    }
+    let delivery = Task { @MainActor in
+        for await event in queuedEvents {
             if await connection.writeAtomic(event, jsonEncoder).error != nil {
+                subscribers.removeValue(forKey: id)
                 return
             }
         }
     }
+    defer { delivery.cancel() }
 
     // Keep connection alive - wait for client to disconnect
     await connection.readTillError()
@@ -50,11 +63,8 @@ private let jsonEncoder: JSONEncoder = {
 
 func broadcastEvent(_ event: ServerEvent) {
     Task { @MainActor in
-        for (id, subscriber) in subscribers {
-            guard subscriber.events.contains(event.eventType) else { continue }
-            if await subscriber.connection.writeAtomic(event, jsonEncoder).error != nil {
-                _ = subscribers.removeValue(forKey: id)
-            }
+        for subscriber in subscribers.values where subscriber.events.contains(event.eventType) {
+            subscriber.queue.yield(event)
         }
     }
 }
