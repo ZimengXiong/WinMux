@@ -43,7 +43,7 @@ import Foundation
         }
         MonitorConfigurationObserver.shared.prepareForStartup()
 
-        checkAccessibilityPermissions()
+        try await waitForAccessibilityPermissions()
         requestScreenRecordingPermissionsIfNeeded()
         startUnixSocketServer()
         GlobalObserver.initObserver()

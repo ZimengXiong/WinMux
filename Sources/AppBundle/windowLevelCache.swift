@@ -10,16 +10,25 @@ private var lastFullQueryUptime: TimeInterval = 0
 func getWindowLevel(for windowId: UInt32) -> MacOsWindowLevel? {
     if let existing = cache[windowId] { return existing }
 
-    // Off-screen windows (e.g. popups being re-validated every refresh) are never in the
-    // CGWindowList snapshot, so without this throttle every lookup of such a window re-runs
-    // the expensive full CGWindowListCopyWindowInfo query just to miss again.
     let now = ProcessInfo.processInfo.systemUptime
-    if now - lastFullQueryUptime < 0.1 { return nil }
+    if now - lastFullQueryUptime < 0.1 {
+        let level = queryWindowLevels(.optionIncludingWindow, windowId)?[windowId]?.level
+        cache[windowId] = level
+        return level
+    }
     lastFullQueryUptime = now
 
-    var result: [UInt32: MacOsWindowLevel] = [:]
-    let options = CGWindowListOption(arrayLiteral: .excludeDesktopElements, .optionOnScreenOnly)
-    guard let windowInfos = CGWindowListCopyWindowInfo(options, CGWindowID(0)) as? [[String: Any]] else { return nil }
+    guard let windows = queryWindowLevels([.optionAll, .excludeDesktopElements], CGWindowID(0)) else { return nil }
+    cache = windows.filter { $0.key == windowId || $0.value.isOnScreen }.mapValues { $0.level }
+    return cache[windowId]
+}
+
+private func queryWindowLevels(
+    _ options: CGWindowListOption,
+    _ relativeToWindow: CGWindowID,
+) -> [UInt32: (level: MacOsWindowLevel, isOnScreen: Bool)]? {
+    guard let windowInfos = CGWindowListCopyWindowInfo(options, relativeToWindow) as? [[String: Any]] else { return nil }
+    var result: [UInt32: (level: MacOsWindowLevel, isOnScreen: Bool)] = [:]
     for dict in windowInfos {
 
         guard let rawWindowLayer = dict[kCGWindowLayer as String] as? NSNumber else { continue }
@@ -28,10 +37,10 @@ func getWindowLevel(for windowId: UInt32) -> MacOsWindowLevel? {
         guard let rawWindowId = dict[kCGWindowNumber as String] as? NSNumber else { continue }
         let windowId = rawWindowId.uint32Value
 
-        result[windowId] = .new(windowLevel: windowLayer)
+        let isOnScreen = (dict[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+        result[windowId] = (level: .new(windowLevel: windowLayer), isOnScreen: isOnScreen)
     }
-    cache = result
-    return result[windowId]
+    return result
 }
 
 enum MacOsWindowLevel: Sendable, Equatable {
