@@ -200,6 +200,18 @@ extension Workspace {
     }
 }
 
+@MainActor
+func resetFocusHistoryForTests() {
+    let current = focus.frozen
+    _focus = current
+    _lastKnownFocus = current
+    _prevFocus = nil
+    _prevPrevFocus = nil
+    _prevFocusedWorkspaceName = nil
+    prevFocusedWorkspaceDate = .distantPast
+    windowFocusRecency = []
+}
+
 @MainActor private var onFocusChangedRecursionGuard = false
 // Should be called in refreshSession
 @MainActor func checkOnFocusChangedCallbacks() {

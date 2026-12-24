@@ -1,8 +1,18 @@
 @testable import AppBundle
 import AppKit
 
+enum TestAxQuery: Sendable {
+    case rect, fullscreen, minimized
+}
+
+enum TestAxReply: Sendable {
+    case answer, missing
+}
+
 final class TestWindow: Window, CustomStringConvertible {
     private var _rect: Rect?
+    let testApp: TestApp
+    @MainActor var axFault: (@MainActor @Sendable (TestAxQuery) async throws -> TestAxReply)? = nil
     private var _isHiddenInCorner: Bool = false
     // Mutating the fake native state models a real state transition, which in production is
     // always accompanied by an AX event that invalidates the last-known-native-state cache.
@@ -14,17 +24,19 @@ final class TestWindow: Window, CustomStringConvertible {
     }
 
     @MainActor
-    private init(_ id: UInt32, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?) {
+    private init(_ id: UInt32, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?, _ app: TestApp) {
         _rect = rect
-        super.init(id: id, TestApp.shared, lastFloatingSize: nil, parent: parent, adaptiveWeight: adaptiveWeight, index: INDEX_BIND_LAST)
+        testApp = app
+        super.init(id: id, app, lastFloatingSize: nil, parent: parent, adaptiveWeight: adaptiveWeight, index: INDEX_BIND_LAST)
         recordAuthoritativeActualRect(rect)
     }
 
     @discardableResult
     @MainActor
-    static func new(id: UInt32, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat = 1, rect: Rect? = nil) -> TestWindow {
-        let wi = TestWindow(id, parent, adaptiveWeight, rect)
-        TestApp.shared._windows.append(wi)
+    static func new(id: UInt32, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat = 1, rect: Rect? = nil, app: TestApp? = nil) -> TestWindow {
+        let app = app ?? TestApp.shared
+        let wi = TestWindow(id, parent, adaptiveWeight, rect, app)
+        app._windows.append(wi)
         return wi
     }
 
@@ -32,8 +44,8 @@ final class TestWindow: Window, CustomStringConvertible {
 
     @MainActor
     override func nativeFocus() {
-        appForTests = TestApp.shared
-        TestApp.shared.focusedWindow = self
+        appForTests = testApp
+        testApp.focusedWindow = self
     }
 
     override func closeAxWindow() {
@@ -47,6 +59,13 @@ final class TestWindow: Window, CustomStringConvertible {
     }
 
     @MainActor override func getAxRect() async throws -> Rect? { // todo change to not Optional
+        if let axFault {
+            let token = nativeStateObservationToken()
+            let observed = _rect
+            let rect = try await axFault(.rect) == .answer ? observed : nil
+            recordObservedActualRect(rect, token: token)
+            return rect
+        }
         recordAuthoritativeActualRect(_rect)
         return _rect
     }
@@ -56,14 +75,22 @@ final class TestWindow: Window, CustomStringConvertible {
     @MainActor override var isMacosFullscreen: Bool {
         get async throws {
             nativeStateFetchCount += 1
-            return nativeIsMacosFullscreen
+            let observed = nativeIsMacosFullscreen
+            if let axFault {
+                return try await axFault(.fullscreen) == .answer && observed
+            }
+            return observed
         }
     }
 
     @MainActor override var isMacosMinimized: Bool {
         get async throws {
             nativeStateFetchCount += 1
-            return nativeIsMacosMinimized
+            let observed = nativeIsMacosMinimized
+            if let axFault {
+                return try await axFault(.minimized) == .answer && observed
+            }
+            return observed
         }
     }
 

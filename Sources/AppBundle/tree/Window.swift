@@ -1,6 +1,8 @@
 import AppKit
 import Common
 
+@MainActor var windowRegistryForTests: [UInt32: Window]? = nil
+
 open class Window: TreeNode, Hashable {
     let windowId: UInt32
     let app: any AbstractApp
@@ -69,9 +71,11 @@ open class Window: TreeNode, Hashable {
     }
 
     @MainActor static func get(byId windowId: UInt32) -> Window? { // todo make non optional
-        isUnitTest
-            ? Workspace.all.flatMap { $0.allLeafWindowsRecursive }.first(where: { $0.windowId == windowId })
-            : MacWindow.allWindowsMap[windowId]
+        if isUnitTest {
+            return windowRegistryForTests.map { $0[windowId] }
+                ?? Workspace.all.flatMap { $0.allLeafWindowsRecursive }.first(where: { $0.windowId == windowId })
+        }
+        return MacWindow.allWindowsMap[windowId]
     }
 
     @MainActor
