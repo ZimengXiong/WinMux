@@ -131,7 +131,9 @@ extension Rect {
 }
 
 let simCapabilities: Set<SimCapability> = {
-    let requested = ProcessInfo.processInfo.environment["WINMUX_SIM_CAPABILITIES"] ?? ""
+    guard let requested = ProcessInfo.processInfo.environment["WINMUX_SIM_CAPABILITIES"] else {
+        return [.forcedRepair, .visibleFocus, .lightRequeue]
+    }
     return requested == "all"
         ? Set(SimCapability.allCases)
         : Set(requested.split(separator: ",").compactMap { SimCapability(rawValue: String($0)) })
