@@ -216,6 +216,7 @@ private func deleteWorkspaceProjectMovingWindowsToFallback(_ projectId: Workspac
             )
             moveWorkspaceContents(from: workspace, to: fallback)
         }
+        clearWorkspaceSidebarLabelIfNeeded(workspace.name)
         removeWorkspaceFromRegistry(workspace)
     }
 

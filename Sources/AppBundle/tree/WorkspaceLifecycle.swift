@@ -69,6 +69,7 @@ func deleteWorkspace(_ workspace: Workspace) throws {
     if focus.workspace == workspace {
         _ = setFocus(to: fallback.toLiveFocus())
     }
+    clearWorkspaceSidebarLabelIfNeeded(workspace.name)
     removeWorkspaceFromRegistry(workspace)
     checkWorkspaceHierarchyInvariants()
 }
@@ -150,7 +151,6 @@ func moveWorkspaceContents(from source: Workspace, to target: Workspace) {
 
 @MainActor
 func removeWorkspaceFromRegistry(_ workspace: Workspace) {
-    clearWorkspaceSidebarLabelIfNeeded(workspace.name)
     _ = winMuxWorkspaceState.removeWorkspace(workspace)
 }
 
