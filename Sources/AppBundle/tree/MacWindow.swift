@@ -94,6 +94,7 @@ final class MacWindow: Window {
             return
         }
         forgetFileDialog(windowId)
+        recordTitleBarButtons(windowId, false)
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         unbindAndRestoreFocusAfterClosure()
     }

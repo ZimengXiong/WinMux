@@ -10,7 +10,9 @@ func openWorkspaceSidebarFromCommand() {
     let panel = WorkspaceSidebarPanel.panel(for: focusedScopeId)
         ?? WorkspaceSidebarPanel.visiblePanels.first
         ?? WorkspaceSidebarPanel.shared
-    guard !panel.isSuppressedByFullscreenContent else { return }
+    guard workspaceSidebarPanelMonitor(forScopeId: panel.monitorScopeId) != nil,
+          !panel.isSuppressedByFullscreenContent
+    else { return }
     if panel.inlineTextEditingActive ||
         (panel.viewModel.isWorkspaceSidebarExpanded && !config.workspaceSidebar.alwaysExpanded)
     {
@@ -26,7 +28,7 @@ func openWorkspaceSidebarFromCommand() {
         locksExpansion: true,
         cancelsOnPointerExit: false,
         onCancel: {
-            closeWorkspaceSidebarFromCommand(panel)
+            clearWorkspaceSidebarCommandExpansion(panel)
         },
         onKeyDown: { key in
             switch key {
@@ -51,6 +53,12 @@ func openWorkspaceSidebarFromCommand() {
 
 @MainActor
 func closeWorkspaceSidebarFromCommand(_ panel: WorkspaceSidebarPanel) {
+    clearWorkspaceSidebarCommandExpansion(panel)
+    panel.animateVisibleSidebarWidth(workspaceSidebarRestingWidth(config.workspaceSidebar), animation: .easeInOut(duration: panel.animationDuration))
+}
+
+@MainActor
+func clearWorkspaceSidebarCommandExpansion(_ panel: WorkspaceSidebarPanel) {
     panel.endInlineTextEditing()
     panel.pendingExpand?.cancel()
     panel.pendingExpand = nil
@@ -65,9 +73,7 @@ func closeWorkspaceSidebarFromCommand(_ panel: WorkspaceSidebarPanel) {
     panel.shouldLockNextSidebarSearchExpansion = false
     panel.bufferedCommandSidebarSearchKeys = []
     removeWorkspaceSidebarCommandMouseUnlockMonitor(panel)
-    panel.animateVisibleSidebarWidth(workspaceSidebarRestingWidth(config.workspaceSidebar), animation: .easeInOut(duration: panel.animationDuration))
     panel.viewModel.isWorkspaceSidebarExpanded = config.workspaceSidebar.alwaysExpanded
-    panel.updateMousePassthrough()
 }
 
 @MainActor

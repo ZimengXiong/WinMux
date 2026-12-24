@@ -136,6 +136,7 @@ func detectFullscreenContent(
         let covering = candidates.filter {
             covers($0.rect, monitor.rect, topInset: topInset) &&
                 snapshot.isRegularApp($0.ownerPid) &&
+                !hasTitleBarButtons($0.windowId) &&
                 !isWinMuxLayout($0, covering: monitor.rect, topInset: topInset)
         }
         guard !covering.isEmpty else { continue }

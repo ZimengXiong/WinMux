@@ -50,6 +50,6 @@ private final class StubTitleWindow: Window {
         }
     }
 
-    @MainActor override var isMacosFullscreen: Bool { get async throws { false } }
+    @MainActor override var isMacosFullscreen: Bool? { get async throws { false } }
     @MainActor override var isMacosMinimized: Bool { get async throws { false } }
 }

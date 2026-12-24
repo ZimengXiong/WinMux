@@ -69,7 +69,10 @@ final class FullscreenChromeSuppressionTest: XCTestCase {
         resetFullscreenChromeSuppressionForTests()
         setScheduledRefreshOverrideForTests(nil)
         setMonitorsForTests(nil)
-        for id in UInt32(9000) ... 9010 { AxFrameRecords.remove(id) }
+        for id in UInt32(9000) ... 9010 {
+            AxFrameRecords.remove(id)
+            recordTitleBarButtons(id, false)
+        }
     }
 
     func testBorderlessWindowSuppressesOnlyItsOwnMonitor() {
@@ -78,6 +81,36 @@ final class FullscreenChromeSuppressionTest: XCTestCase {
         XCTAssertEqual(result.chromeMonitorIds, [2])
         XCTAssertEqual(result.sidebarMonitorIds, [2])
         XCTAssertEqual(result.coveringWindowIds, [2: [9000]])
+    }
+
+    func testTitledWindowFillingTheMonitorIsNotBorderlessFullscreen() {
+        recordTitleBarButtons(9001, true)
+        let game = window(9000, gamePid, leftMonitor.rect)
+        let titled = window(9001, chatPid, rightMonitor.rect)
+
+        let result = detect(snapshot([titled, game]))
+        XCTAssertEqual(result.chromeMonitorIds, [1])
+        XCTAssertEqual(result.sidebarMonitorIds, [1])
+        XCTAssertEqual(result.coveringWindowIds, [1: [9000]])
+
+        recordTitleBarButtons(9001, false)
+        XCTAssertEqual(detect(snapshot([titled, game])).coveringWindowIds, [1: [9000], 2: [9001]])
+    }
+
+    func testLayoutTilesTitledWindowThatFillsTheMonitor() async throws {
+        setMonitorsForTests([leftMonitor])
+        let root = focus.workspace.rootTilingContainer
+        let titled = TestWindow.new(id: 9000, parent: root, rect: leftMonitor.rect)
+        TestWindow.new(id: 9001, parent: root, rect: Rect(topLeftX: 5, topLeftY: 5, width: 50, height: 50))
+        recordTitleBarButtons(9000, true)
+        setFullscreenContentSnapshotForTests(snapshot([window(9000, gamePid, leftMonitor.rect)]))
+        updateNativeFullscreenChromeSuppression()
+
+        try await focus.workspace.layoutWorkspace()
+
+        let rect = try await titled.getAxRect()
+        XCTAssertNotEqual(rect, leftMonitor.rect)
+        XCTAssertEqual(rect, titled.lastAppliedLayoutPhysicalRect)
     }
 
     func testBorderlessDetectionToleratesHalfAPointButNotMore() {

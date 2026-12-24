@@ -27,6 +27,28 @@ func forgetFileDialog(_ windowId: UInt32) {
     _ = fileDialogWindowIds.withLock { $0.remove(windowId) }
 }
 
+private let titleBarButtonWindowIds = OSAllocatedUnfairLock<Set<UInt32>>(initialState: [])
+
+func hasTitleBarButtons(_ windowId: UInt32) -> Bool {
+    titleBarButtonWindowIds.withLock { $0.contains(windowId) }
+}
+
+func recordTitleBarButtons(_ windowId: UInt32, _ hasButtons: Bool) {
+    titleBarButtonWindowIds.withLock {
+        if hasButtons { $0.insert(windowId) } else { $0.remove(windowId) }
+    }
+}
+
+extension AxAttributeSnapshot {
+    func recordTitleBarButtons(_ windowId: UInt32) {
+        guard let hasButtons = try? getUnlessTimeout(Ax.closeButtonAttr) != nil ||
+            getUnlessTimeout(Ax.zoomButtonAttr) != nil ||
+            getUnlessTimeout(Ax.fullscreenButtonAttr) != nil
+        else { return }
+        AppBundle.recordTitleBarButtons(windowId, hasButtons)
+    }
+}
+
 // Covered by tests in ./axDumps in the repo root
 extension AxUiElementMock {
     // 'isDialogHeuristic' function name is referenced in the guide

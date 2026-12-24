@@ -3,17 +3,21 @@ import Foundation
 
 @MainActor private var lastKnownNativeFocusedWindowId: UInt32? = nil
 @MainActor private var requestedNativeFocusWindowId: UInt32? = nil
+@MainActor private var unminimizeRequestedAt: ContinuousClock.Instant? = nil
+private let unminimizeRequestTimeout: Duration = .seconds(2)
 
 @MainActor
 func resetFocusCacheForTests() {
     lastKnownNativeFocusedWindowId = nil
     requestedNativeFocusWindowId = nil
+    unminimizeRequestedAt = nil
     resetNewWindowReturnTargetForTests()
 }
 
 @MainActor
 func requestNativeFocus(_ window: Window?) {
     requestedNativeFocusWindowId = window?.windowId
+    unminimizeRequestedAt = window?.parent is MacosMinimizedWindowsContainer ? .now : nil
 }
 
 @MainActor
@@ -23,11 +27,19 @@ func ownsNativeFocus(_ window: Window) -> Bool {
 
 @MainActor
 var isUnminimizeRequested: Bool {
-    requestedNativeFocusWindowId.flatMap { Window.get(byId: $0) }?.parent is MacosMinimizedWindowsContainer
+    dropExpiredUnminimizeRequest()
+    return requestedNativeFocusWindowId.flatMap { Window.get(byId: $0) }?.parent is MacosMinimizedWindowsContainer
+}
+
+@MainActor
+private func dropExpiredUnminimizeRequest() {
+    guard let unminimizeRequestedAt, .now - unminimizeRequestedAt >= unminimizeRequestTimeout else { return }
+    requestNativeFocus(nil)
 }
 
 @MainActor
 func focusWindowThatBecameFocusable(nativeFocused: Window?, couldFocusNativeFocused: Bool) {
+    dropExpiredUnminimizeRequest()
     if let requested = requestedNativeFocusWindowId.flatMap({ Window.get(byId: $0) }), requested.participatesInWorkspaceFocus {
         requestNativeFocus(nil)
         _ = requested.focusWindow()

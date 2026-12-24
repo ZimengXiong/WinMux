@@ -313,7 +313,9 @@ final class MacApp: AbstractApp {
 
     func getAxUiElementWindowType(_ windowId: UInt32, _ windowLevel: MacOsWindowLevel?) async throws -> AxUiElementWindowType {
         return try await withWindow(windowId) { [nsApp, axApp, appId] window, job in
-            window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
+            let snapshot = AxAttributeSnapshot(window, windowHeuristicAttributes)
+            snapshot.recordTitleBarButtons(windowId)
+            return snapshot.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel)
         } ?? .window
     }
 
@@ -357,7 +359,9 @@ final class MacApp: AbstractApp {
 
     func isMacosNativeFullscreen(_ windowId: UInt32) async throws -> Bool? {
         try await withWindow(windowId) { window, job in
-            switch window.getOrTimeout(Ax.isFullscreenAttr) {
+            let snapshot = AxAttributeSnapshot(window, nativeFullscreenAttributes)
+            snapshot.recordTitleBarButtons(windowId)
+            return switch snapshot.getOrTimeout(Ax.isFullscreenAttr) {
                 case .res(let isFullscreen): isFullscreen ?? false
                 case .timeout: nil
             }
@@ -541,6 +545,13 @@ final class MacApp: AbstractApp {
         } ?? .cancelled
     }
 }
+
+private let nativeFullscreenAttributes: [String] = [
+    Ax.isFullscreenAttr.key,
+    Ax.closeButtonAttr.key,
+    Ax.zoomButtonAttr.key,
+    Ax.fullscreenButtonAttr.key,
+]
 
 private let windowHeuristicAttributes: [String] = [
     Ax.identifierAttr.key,

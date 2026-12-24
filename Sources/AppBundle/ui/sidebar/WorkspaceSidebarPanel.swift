@@ -706,6 +706,7 @@ extension WorkspaceSidebarPanel {
     func showCollapsedSidebarDuringExternalDrag(collapsedWidth: CGFloat) {
         pendingExpand?.cancel()
         pendingExpand = nil
+        guard !isSuppressedByFullscreenContent else { return }
         if !isVisible {
             refresh()
         }
@@ -1011,7 +1012,7 @@ extension WorkspaceSidebarPanel {
                 setWorkspaceSidebarDropPreviewIfChanged(nil)
                 TrayMenuModel.shared.setIfChanged(\.workspaceSidebarHoveredWorkspaceName, nil)
             }
-            closeWorkspaceSidebarFromCommand(self)
+            clearWorkspaceSidebarCommandExpansion(self)
             orderOut(nil)
         }
         viewModel.setIfChanged(\.workspaceSidebarVisibleWidth, 0)

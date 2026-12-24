@@ -131,7 +131,7 @@ private final class BenchmarkTitleWindow: Window {
     }
 
     @MainActor override func getAxRect() async throws -> Rect? { rect }
-    @MainActor override var isMacosFullscreen: Bool { get async throws { false } }
+    @MainActor override var isMacosFullscreen: Bool? { get async throws { false } }
     @MainActor override var isMacosMinimized: Bool { get async throws { false } }
     override var isHiddenInCorner: Bool { false }
 
