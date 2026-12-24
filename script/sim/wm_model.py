@@ -616,7 +616,6 @@ class World:
     def remove(self, workspace: Workspace) -> None:
         del self.workspaces[workspace.id]
         self.projects[workspace.project].workspaces.remove(workspace.id)
-        self.labels.pop(workspace.name, None)
         for viewport in self.viewports.values():
             if viewport.active == workspace.id:
                 viewport.active = None
@@ -660,11 +659,6 @@ class World:
         self.repair_viewports()
         self.rearrange()
         self.prune()
-        self.labels = {
-            name: label
-            for name, label in self.labels.items()
-            if self.existing(name) is not None or name in self.persistent
-        }
         self.ensure_visible()
         if not self.legacy:
             self.recover_hidden_focus()
@@ -897,6 +891,7 @@ class World:
             )
         if self.live()[1] is workspace:
             self.focus_workspace(target)
+        self.labels.pop(workspace.name, None)
         self.remove(workspace)
         self.check_hierarchy()
 
@@ -951,8 +946,10 @@ class World:
         for point in showing:
             self.switch_project(fallback, self.approximate(point))
         for workspace in [w for w in self.all() if w.project == project]:
-            target = self.deletion_fallback(workspace, fallback, self.monitor_of(workspace))
-            self.move_contents(workspace, target)
+            if self.has_windows(workspace):
+                target = self.deletion_fallback(workspace, fallback, self.monitor_of(workspace))
+                self.move_contents(workspace, target)
+            self.labels.pop(workspace.name, None)
             self.remove(workspace)
         del self.projects[project]
         for viewport in self.viewports.values():

@@ -211,7 +211,7 @@
       ]
     },
     {
-      "name": "rename keeps the label until the workspace is gone",
+      "name": "rename keeps the label after the workspace is gone",
       "monitors": [{"x": 0, "main": true}],
       "steps": [
         {"op": "open", "window": 1, "app": 1},
@@ -222,7 +222,7 @@
         {"op": "focus_workspace", "workspace": "start"},
         {"op": "expect", "labels": {"2": "Code"}},
         {"op": "close", "window": 2},
-        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["2"], "labels": {}}
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["2"], "labels": {"2": "Code"}}
       ]
     },
     {
