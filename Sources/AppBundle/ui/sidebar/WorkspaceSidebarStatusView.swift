@@ -21,10 +21,16 @@ struct WorkspaceSidebarStatusView: View {
     let showsDate: Bool
     let showsWeekday: Bool
 
+    private var clockSchedule: PeriodicTimelineSchedule {
+        let interval: TimeInterval = showsSeconds ? 1 : 60
+        let start = (Date.now.timeIntervalSinceReferenceDate / interval).rounded(.down) * interval
+        return PeriodicTimelineSchedule(from: Date(timeIntervalSinceReferenceDate: start), by: interval)
+    }
+
     var body: some View {
         Group {
             if isCompact {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+                TimelineView(clockSchedule) { context in
                     WorkspaceSidebarCompactClockCard(
                         date: clockDate ?? context.date,
                         sectionWidth: sectionWidth,
@@ -32,7 +38,7 @@ struct WorkspaceSidebarStatusView: View {
                     )
                 }
             } else {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+                TimelineView(clockSchedule) { context in
                     WorkspaceSidebarExpandedStatusCard(
                         date: clockDate ?? context.date,
                         sectionWidth: sectionWidth,

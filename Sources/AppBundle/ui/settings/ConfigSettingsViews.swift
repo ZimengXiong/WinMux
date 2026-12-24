@@ -27,7 +27,12 @@ struct ShortcutBehaviorSettingsView: View {
                 SettingsToggle("Double-sided windows", isOn: $doubleSidedWindows, help: "Replace two-window tab strips with two sides. Option-click anywhere in the window or press Option-Tab to flip.") {
                     var settings = ExperimentalUISettings()
                     settings.doubleSidedWindows = doubleSidedWindows
-                    if doubleSidedWindows { requestScreenRecordingPermissionsIfNeeded() }
+                    if doubleSidedWindows {
+                        requestScreenRecordingPermissionsIfNeeded()
+                        DoubleSidedWindowGesture.shared.install()
+                    } else {
+                        DoubleSidedWindowGesture.shared.uninstall()
+                    }
                     scheduleRefreshSession(.menuBarButton)
                 }
                 Text("Option-click anywhere in the window or press Option-Tab to flip between two windows. Three or more windows use tabs. Window tabs must be enabled. Rotation uses Screen Recording access and respects Reduce Motion.")

@@ -102,9 +102,29 @@ final class WorkspaceSidebarPanel: NSPanelHud {
             panel.syncModelFromShared()
             panel.refresh(on: monitor)
         }
+        let connectedMonitorScopeIds = Set(sortedMonitors.map { workspaceSidebarMonitorScopeId(for: $0) })
         for (scopeId, panel) in panelsByMonitorScopeId where !activeMonitorScopeIds.contains(scopeId) {
             panel.resetHiddenSidebarState()
+            if !connectedMonitorScopeIds.contains(scopeId) {
+                panel.tearDown()
+                panelsByMonitorScopeId[scopeId] = nil
+            }
         }
+    }
+
+    private func tearDown() {
+        cancelExpansionWork()
+        endInlineTextEditing()
+        for monitor in commandMouseUnlockMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        commandMouseUnlockMonitors = []
+        for observer in menuTrackingObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        menuTrackingObservers = []
+        contentView = nil
+        close()
     }
 
     static func syncVisiblePanelModelsFromShared() {

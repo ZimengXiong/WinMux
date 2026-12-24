@@ -48,7 +48,6 @@ func updatePendingWindowDragIntent(
 
 @MainActor
 func refreshPendingWindowDragIntentFromGlobalMouseDrag() {
-    WorkspaceSidebarPanel.refreshAll()
     guard isLeftMouseButtonDown, getCurrentMouseManipulationKind() == .move else {
         clearPendingWindowDragIntent()
         return
@@ -60,6 +59,7 @@ func refreshPendingWindowDragIntentFromGlobalMouseDrag() {
         cancelManipulatedWithMouseState()
         return
     }
+    WorkspaceSidebarPanel.refreshAll()
     WindowMouseInteractionDriver.shared.noteGlobalDragActivity()
 }
 
@@ -183,6 +183,20 @@ private func updateWindowTabReentryPreview(sourceWindowId: UInt32, destination: 
     ))
 }
 
+private func isMissionControlActive() -> Bool {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return false }
+    let dockElement = AXUIElementCreateApplication(dock.processIdentifier)
+    AXUIElementSetMessagingTimeout(dockElement, 0.05)
+    var rawChildren: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(dockElement, kAXChildrenAttribute as CFString, &rawChildren) == .success,
+          let children = rawChildren as? [AXUIElement]
+    else { return false }
+    return children.contains { child in
+        AXUIElementSetMessagingTimeout(child, 0.05)
+        return child.get(Ax.identifierAttr) == "mc"
+    }
+}
+
 @MainActor
 func applyPendingWindowDragIntentIfPossible() -> Bool {
     defer { clearPendingWindowDragIntent() }
@@ -190,7 +204,8 @@ func applyPendingWindowDragIntentIfPossible() -> Bool {
     guard let pendingWindowDragIntent,
           let sourceWindow = Window.get(byId: pendingWindowDragIntent.sourceWindowId),
           pendingWindowDragIntent.interactionRect.contains(currentMouseLocation),
-          isWindowDragIntentKindEnabled(pendingWindowDragIntent.kind)
+          isWindowDragIntentKindEnabled(pendingWindowDragIntent.kind),
+          !isMissionControlActive()
     else { return false }
     let sourceNode = dragSubjectNode(for: sourceWindow, subject: pendingWindowDragIntent.sourceSubject)
     switch pendingWindowDragIntent.kind {
