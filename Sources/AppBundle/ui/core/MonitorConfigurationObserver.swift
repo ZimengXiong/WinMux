@@ -142,6 +142,7 @@ final class MonitorConfigurationObserver: NSObject {
 
     private func refreshMonitorPolicy(refreshReason: String) {
         guard isMonitorTopologyCurrent else { return }
+        updateNativeFullscreenChromeSuppression()
         WorkspaceSidebarPanel.refreshAll()
         WindowTabStripPanelController.shared.refresh()
         if TrayMenuModel.shared.isEnabled {

@@ -192,7 +192,7 @@ private func restoreFrozenUnconventionalWindow(
 ) async throws {
     applyFrozenWindowState(window, frozenWindow)
 
-    let isMacosFullscreen = try await window.isMacosFullscreen
+    let isMacosFullscreen = try await window.isMacosFullscreen ?? window.isInMacosFullscreenContainer
     let isMacosMinimized = try await (!isMacosFullscreen).andAsync { @MainActor @Sendable in try await window.isMacosMinimized }
     let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
         !config.automaticallyUnhideMacosHiddenApps && (window.app as? MacApp)?.nsApp.isHidden == true

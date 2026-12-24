@@ -18,6 +18,7 @@ final class WindowTabStripPanel: NSPanelHud {
         isExcludedFromWindowsMenu = true
         animationBehavior = .none
         backgroundColor = .clear
+        collectionBehavior = .canJoinAllSpaces
         applyWinMuxLayer(.windowChrome)
         contentView = hostingView
         hostingView.frame = contentView?.bounds ?? .zero

@@ -52,8 +52,7 @@ func setUpWorkspacesForTests() {
     check(mainMonitor.setActiveWorkspace(focus.workspace))
 
     resetFocusCacheForTests()
-    shouldSuppressChromeForNativeFullscreenContent = false
-    nativeFullscreenSuppressedMonitorIds = []
+    resetFullscreenChromeSuppressionForTests()
     setScheduledRefreshOverrideForTests(nil)
     setBlockingRefreshOverridesForTests()
     cancelManipulatedWithMouseState()

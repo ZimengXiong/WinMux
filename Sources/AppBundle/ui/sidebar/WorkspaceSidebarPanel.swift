@@ -82,6 +82,10 @@ extension WorkspaceSidebarPanel {
         debugWorkspaceSidebarHoverLog("expandSidebar panel=\(monitorScopeId) target=\(expandedWidth) visible=\(viewModel.workspaceSidebarVisibleWidth) frame=\(frame) mouse=\(NSEvent.mouseLocation)")
         pendingExpand?.cancel()
         pendingExpand = nil
+        if !viewModel.isWorkspaceSidebarExpanded {
+            updateNativeFullscreenChromeSuppression()
+        }
+        guard !isSuppressedByFullscreenContent else { return }
         NotificationCenter.default.post(name: workspaceSidebarWillExpandNotification, object: self)
         viewModel.isWorkspaceSidebarExpanded = true
         if !isVisible {
@@ -113,7 +117,11 @@ extension WorkspaceSidebarPanel {
         targets.compactMap { target in
             let windowRect = hostingView.convert(target.frame, to: nil)
             let screenRect = convertToScreen(windowRect)
-            return WorkspaceSidebarDropTarget(kind: target.kind, rect: screenRect.monitorFrameNormalized())
+            return WorkspaceSidebarDropTarget(
+                kind: target.kind,
+                rect: screenRect.monitorFrameNormalized(),
+                monitorScopeId: monitorScopeId,
+            )
         }
     }
 
@@ -191,6 +199,10 @@ extension WorkspaceSidebarPanel {
             return
         }
 
+        if edgeTrapStartedAt == nil {
+            updateNativeFullscreenChromeSuppression()
+            guard !shouldSuppressWorkspaceSidebarForFullscreenContent(on: layoutMonitor) else { return }
+        }
         let startedAt = edgeTrapStartedAt ?? sample.timestamp
         edgeTrapStartedAt = startedAt
         guard sample.timestamp - startedAt < edgeTrapReleaseDelay else {
@@ -365,6 +377,7 @@ extension WorkspaceSidebarPanel {
         inlineTextEditingStartedAt = .now
         inlineTextEditingPointerEnteredVisibleRegion = isMouseInsideVisibleRegion()
         prepareForInlineTextEditing()
+        guard inlineTextEditingActive else { return }
         installInlineTextEditingEventMonitors()
         installInlineTextEditingKeyEventTap()
     }
@@ -391,6 +404,12 @@ extension WorkspaceSidebarPanel {
     func prepareForInlineTextEditing() {
         debugWorkspaceSidebarRenameLog("prepareForInlineTextEditing before visible=\(isVisible) isKey=\(isKeyWindow) ignoresMouse=\(ignoresMouseEvents) firstResponder=\(String(describing: firstResponder))")
         cancelExpansionWork()
+        updateNativeFullscreenChromeSuppression()
+        guard !isSuppressedByFullscreenContent else {
+            cancelInlineTextEditing()
+            endInlineTextEditing()
+            return
+        }
         expandSidebar(to: CGFloat(config.workspaceSidebar.width))
         ignoresMouseEvents = false
         orderFrontRegardless()
@@ -541,8 +560,9 @@ struct WorkspaceSidebarPanelLayout {
 }
 
 extension WorkspaceSidebarPanel {
-    func currentSidebarPanelLayout() -> WorkspaceSidebarPanelLayout? {
-        currentSidebarPanelLayout(on: workspaceSidebarResolvedPanelMonitor())
+    var isSuppressedByFullscreenContent: Bool {
+        workspaceSidebarMonitor(forScopeId: monitorScopeId)
+            .map { shouldSuppressWorkspaceSidebarForFullscreenContent(on: $0) } ?? false
     }
 
     func currentSidebarPanelLayout(on monitor: Monitor) -> WorkspaceSidebarPanelLayout? {
@@ -550,7 +570,7 @@ extension WorkspaceSidebarPanel {
               config.workspaceSidebar.enabled,
               let screen = workspaceSidebarPanelScreen(for: monitor)
         else { return nil }
-        guard !shouldSuppressChromeForFullscreenContent(on: monitor) else { return nil }
+        guard !shouldSuppressWorkspaceSidebarForFullscreenContent(on: monitor) else { return nil }
 
         let sidebarConfig = config.workspaceSidebar
         let expandedWidth = CGFloat(sidebarConfig.width)
@@ -569,10 +589,6 @@ extension WorkspaceSidebarPanel {
             expandedWidth: expandedWidth,
             collapsedWidth: collapsedWidth,
         )
-    }
-
-    func workspaceSidebarPanelScreen() -> NSScreen? {
-        workspaceSidebarPanelScreen(for: workspaceSidebarResolvedPanelMonitor())
     }
 
     func workspaceSidebarPanelScreen(for monitor: Monitor) -> NSScreen? {
@@ -617,6 +633,8 @@ extension WorkspaceSidebarPanel {
             refresh()
         }
         if viewModel.workspaceSidebarVisibleWidth < cueWidth {
+            updateNativeFullscreenChromeSuppression()
+            guard !isSuppressedByFullscreenContent else { return }
             animateVisibleSidebarWidth(
                 cueWidth,
                 animation: .spring(response: hoverCueAnimationResponse, dampingFraction: 0.72),
@@ -924,7 +942,12 @@ extension WorkspaceSidebarPanel {
 }
 extension WorkspaceSidebarPanel {
     func refresh() {
-        refresh(on: workspaceSidebarResolvedPanelMonitor())
+        guard let monitor = workspaceSidebarPanelMonitor(forScopeId: monitorScopeId) else {
+            cancelExpansionWork()
+            resetHiddenSidebarState()
+            return
+        }
+        refresh(on: monitor)
     }
 
     func refresh(on monitor: Monitor) {
@@ -980,14 +1003,17 @@ extension WorkspaceSidebarPanel {
     }
 
     func resetHiddenSidebarState() {
-        // Runs for every inactive panel on every refreshAll — guard the shared-model writes so
-        // they don't invalidate every observer each session.
-        workspaceSidebarDropTargets = []
-        setWorkspaceSidebarDropPreviewIfChanged(nil)
-        TrayMenuModel.shared.setIfChanged(\.workspaceSidebarHoveredWorkspaceName, nil)
-        viewModel.setIfChanged(\.workspaceSidebarVisibleWidth, 0)
+        cancelInlineTextEditing()
+        endInlineTextEditing()
         if isVisible {
+            clearWorkspaceSidebarDropTargets(onMonitorScopeId: monitorScopeId)
+            if isMouseInsideVisibleRegion() {
+                setWorkspaceSidebarDropPreviewIfChanged(nil)
+                TrayMenuModel.shared.setIfChanged(\.workspaceSidebarHoveredWorkspaceName, nil)
+            }
+            closeWorkspaceSidebarFromCommand(self)
             orderOut(nil)
         }
+        viewModel.setIfChanged(\.workspaceSidebarVisibleWidth, 0)
     }
 }

@@ -9,6 +9,7 @@ enum WorkspaceSidebarDropTargetKind: Equatable {
 struct WorkspaceSidebarDropTarget {
     let kind: WorkspaceSidebarDropTargetKind
     let rect: Rect
+    let monitorScopeId: String
 }
 
 struct WorkspaceSidebarDropTargetFrame: Equatable {
@@ -22,6 +23,11 @@ struct WorkspaceSidebarDropTargetPreferenceKey: PreferenceKey {
     static func reduce(value: inout [WorkspaceSidebarDropTargetFrame], nextValue: () -> [WorkspaceSidebarDropTargetFrame]) {
         value.append(contentsOf: nextValue())
     }
+}
+
+@MainActor
+func clearWorkspaceSidebarDropTargets(onMonitorScopeId monitorScopeId: String) {
+    workspaceSidebarDropTargets.removeAll { $0.monitorScopeId == monitorScopeId }
 }
 
 @MainActor

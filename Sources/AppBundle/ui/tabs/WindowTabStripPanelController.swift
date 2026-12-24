@@ -70,12 +70,18 @@ extension WindowTabStripPanelController {
         }
 
         let strips = windowTabStripsWithTransientResizeApplied(TrayMenuModel.shared.windowTabStrips)
+            .filter { !isSuppressedByFullscreenContent($0) }
         let activeIds = Set(strips.map(\.id))
         if let mouseInteractionChromeMode {
             refreshSuppressedChrome(mode: mouseInteractionChromeMode, strips: strips, activeIds: activeIds)
             return
         }
         refreshInteractiveChrome(strips: strips, activeIds: activeIds)
+    }
+
+    private func isSuppressedByFullscreenContent(_ strip: WindowTabStripViewModel) -> Bool {
+        Workspace.existing(byName: strip.workspaceName)
+            .map { shouldSuppressChromeForFullscreenContent(on: $0.workspaceMonitor) } ?? false
     }
 
     func windowTabStripsWithTransientResizeApplied(_ strips: [WindowTabStripViewModel]) -> [WindowTabStripViewModel] {

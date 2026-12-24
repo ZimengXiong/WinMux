@@ -7,13 +7,22 @@ func buildWindowTabChromeItemsFromSource10Tree() async -> [WindowTabChromeItem] 
 
     var items: [WindowTabChromeItem] = []
     for workspace in Workspace.all where workspace.isVisible && !shouldSuppressChromeForFullscreenContent(on: workspace.workspaceMonitor) {
-        for container in workspace.rootTilingContainer.allTabbedContainersRecursive {
+        for container in workspace.tabbedContainersWithChrome {
             if let item = await makeWindowTabChromeItem(container: container, workspace: workspace) {
                 items.append(item)
             }
         }
     }
     return items
+}
+
+extension Workspace {
+    @MainActor
+    var tabbedContainersWithChrome: [TilingContainer] {
+        let containers = rootTilingContainer.allTabbedContainersRecursive
+        if let fullscreenGroup = containers.first(where: \.hasFullscreenTab) { return [fullscreenGroup] }
+        return rootTilingContainer.mostRecentWindowRecursive?.isFullscreen == true ? [] : containers
+    }
 }
 
 @MainActor
