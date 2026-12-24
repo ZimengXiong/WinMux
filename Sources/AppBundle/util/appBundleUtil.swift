@@ -25,26 +25,73 @@ func initTerminationHandler() {
 
 private struct AppServerTerminationHandler: TerminationHandler {
     func beforeTermination() async throws {
-        persistFrozenWorldForRestartIfPossible()
+        persistFrozenWorldIfRuntimeReady()
         try await makeAllWindowsVisibleAndRestoreSize()
         await toggleReleaseServerIfDebug(.on)
     }
+
+    func beginEmergencyTermination(_ pending: DispatchGroup) {
+        queueWindowRestores(pending)
+        persistFrozenWorldIfRuntimeReady()
+        if isDebug {
+            pending.enter()
+            Task.detached { @Sendable in
+                await toggleReleaseServerIfDebug(.on)
+                pending.leave()
+            }
+        }
+    }
+}
+
+@MainActor
+private func persistFrozenWorldIfRuntimeReady() {
+    if isWinMuxRuntimeReady {
+        persistFrozenWorldForRestartIfPossible()
+    }
+}
+
+@MainActor
+private var windowsToRestore: [MacWindow] {
+    MacWindow.allWindows.filter { !($0.parent is MacosPopupWindowsContainer) }
+}
+
+@MainActor
+private func queueWindowRestores(_ pending: DispatchGroup) {
+    for window in windowsToRestore {
+        let frame = restoredFrame(window, actualRect: window.lastKnownActualRect)
+        window.setAxFrame(frame.topLeftCorner, frame.size)
+    }
+    for app in MacApp.allAppsMap.values {
+        nonisolated(unsafe) let app = app
+        pending.enter()
+        Task.detached { @Sendable in
+            _ = try? await app.getAxSize(0)
+            pending.leave()
+        }
+    }
+}
+
+@MainActor
+private func restoredFrame(_ window: MacWindow, actualRect: Rect?) -> Rect {
+    let parkedOnMonitor = window.isHiddenInCorner ? window.nodeMonitor : nil
+    let monitor = parkedOnMonitor ?? actualRect?.center.monitorApproximation ?? window.nodeMonitor ?? mainMonitor
+    let visibleRect = monitor.visibleRect
+    let size = window.lastFloatingSize ?? visibleRect.size
+    return Rect(
+        topLeftX: visibleRect.minX + max(0, (visibleRect.width - size.width) / 2),
+        topLeftY: visibleRect.minY + max(0, (visibleRect.height - size.height) / 2),
+        width: size.width,
+        height: size.height,
+    )
 }
 
 @MainActor
 private func makeAllWindowsVisibleAndRestoreSize() async throws {
     // Make all windows fullscreen before Quit
-    for (_, window) in MacWindow.allWindowsMap {
-        // makeAllWindowsVisibleAndRestoreSize may be invoked when something went wrong (e.g. some windows are unbound)
-        // that's why it's not allowed to use `.parent` call in here
-        let monitor = try await window.getCenter()?.monitorApproximation ?? mainMonitor
-        let monitorVisibleRect = monitor.visibleRect
-        let windowSize = window.lastFloatingSize ?? CGSize(width: monitorVisibleRect.width, height: monitorVisibleRect.height)
-        let point = CGPoint(
-            x: (monitorVisibleRect.width - windowSize.width) / 2,
-            y: (monitorVisibleRect.height - windowSize.height) / 2,
-        )
-        try await window.setAxFrameBlocking(point, windowSize)
+    for window in windowsToRestore {
+        let actualRect = try await window.getAxRect()
+        let frame = restoredFrame(window, actualRect: actualRect)
+        try await window.setAxFrameBlocking(frame.topLeftCorner, frame.size)
     }
 }
 
@@ -74,19 +121,9 @@ extension CGPoint: ConvenienceCopyable {}
 
 extension CGPoint {
     func distance(toOuterFrame rect: Rect) -> CGFloat {
-        if rect.contains(self) {
-            return 0
-        }
-        let list: [CGFloat] =
-            (rect.minY.until(excl: rect.maxY)?.contains(y) == true ? [abs(rect.minX - x), abs(rect.maxX - x)] : []) +
-            (rect.minX.until(excl: rect.maxX)?.contains(x) == true ? [abs(rect.minY - y), abs(rect.maxY - y)] : []) +
-            [
-                distance(to: rect.topLeftCorner),
-                distance(to: rect.bottomRightCorner),
-                distance(to: rect.topRightCorner),
-                distance(to: rect.bottomLeftCorner),
-            ]
-        return list.minOrDie()
+        let dx = max(rect.minX - x, 0, x - (rect.maxX - 1))
+        let dy = max(rect.minY - y, 0, y - (rect.maxY - 1))
+        return CGPoint(x: dx, y: dy).vectorLength
     }
 
     func coerce(in rect: Rect) -> CGPoint? {
@@ -102,8 +139,6 @@ extension CGPoint {
     func getProjection(_ orientation: Orientation) -> Double { orientation == .h ? x : y }
 
     var vectorLength: CGFloat { sqrt(x * x + y * y) }
-
-    func distance(to point: CGPoint) -> Double { (self - point).vectorLength }
 
     var monitorApproximation: Monitor {
         monitors.first { $0.rect.contains(self) } ?? monitors.minByOrDie { distance(toOuterFrame: $0.rect) }

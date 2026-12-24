@@ -5,6 +5,14 @@ import Foundation
 @MainActor public func initAppBundle() {
     Task {
         initTerminationHandler()
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: nil,
+        ) { _ in
+            runEmergencyTermination()
+        }
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
         isCli = false
         initServerArgs()
         var bootstrappedConfigUrl: URL? = nil

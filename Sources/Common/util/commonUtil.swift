@@ -54,17 +54,29 @@ public func dieT<T>(
             message: message,
         )
     }
-    if !isUnitTest && !recursionDetectorDuringTermination {
-        let semaphore = DispatchSemaphore(value: 0)
-        Task {
-            defer { semaphore.signal() }
-            try await $recursionDetectorDuringTermination.withValue(true) {
-                try await terminationHandler.beforeTermination()
-            }
-        }
-        semaphore.wait()
+    if !isUnitTest && isServer && !recursionDetectorDuringTermination {
+        runEmergencyTermination()
     }
     fatalError("\n" + message)
+}
+
+public func runEmergencyTermination() {
+    let pending = DispatchGroup()
+    let begin: @MainActor @Sendable () -> Void = {
+        $recursionDetectorDuringTermination.withValue(true) {
+            terminationHandler.beginEmergencyTermination(pending)
+        }
+    }
+    if Thread.isMainThread {
+        MainActor.assumeIsolated(begin)
+    } else {
+        pending.enter()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated(begin)
+            pending.leave()
+        }
+    }
+    _ = pending.wait(timeout: .now() + 1)
 }
 
 public enum RefreshSessionEvent: Sendable, CustomStringConvertible {
@@ -189,7 +201,7 @@ public func check(
     }
 }
 
-public var isUnitTest: Bool { NSClassFromString("XCTestCase") != nil }
+public let isUnitTest: Bool = NSClassFromString("XCTestCase") != nil
 
 extension CaseIterable where Self: RawRepresentable, RawValue == String {
     public static var cliArgsCases: [String] { allCases.map(\.rawValue) }
