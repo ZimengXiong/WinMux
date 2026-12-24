@@ -8,8 +8,10 @@ RELEASE_TAG ?= v$(VERSION)
 APP_INSTALL_DIR ?= /Applications
 SPARKLE_PUBLIC_KEY ?= kcc3956V3+Yo8GtwFJ8Odb9sphIr09/9dsuoYBNtxf0=
 ARGS ?=
+SIM_SEEDS ?= 500
+SIM_STEPS ?= 40
 
-.PHONY: generate xcodeproj build build-clean run run-clean cli check release install installed clean
+.PHONY: generate xcodeproj build build-clean run run-clean cli check sim release install installed clean
 
 generate:
 	/bin/bash -lc 'cd "$(CURDIR)" && \
@@ -85,9 +87,16 @@ check:
 	set -euo pipefail && \
 	source ./script/setup.sh && \
 	swift test && \
-	python3 -m unittest script/test_validate_appcast.py && \
+	python3 -m unittest script/test_validate_appcast.py script/test_wm_model.py script/test_swift_lint.py && \
 	swift package resolve && \
 	git diff --exit-code -- Package.resolved'
+
+sim:
+	cd "$(CURDIR)" && \
+	python3 -B script/sim/refresh_queue.py && \
+	python3 -B script/sim/fuzz.py --seeds $(SIM_SEEDS) --steps $(SIM_STEPS) && \
+	python3 -B script/swift_lint.py && \
+	python3 -B -m unittest script/test_wm_model.py script/test_swift_lint.py
 
 release:
 	$(MAKE) xcodeproj VERSION="$(VERSION)" CODESIGN_IDENTITY="$(CODESIGN_IDENTITY)"
