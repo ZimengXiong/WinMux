@@ -98,7 +98,10 @@ final class MonitorConfigurationObserver: NSObject {
 
     func thawIfPossible() {
         guard isMonitorTopologyFrozen else { return }
-        if !isScreenLocked && !NSScreen.screens.isEmpty {
+        let hasAwakeDisplay = NSScreen.screens.contains { screen in
+            screen.displayId.map { CGDisplayIsAsleep($0) == 0 } ?? true
+        }
+        if !isScreenLocked && hasAwakeDisplay {
             isSystemSleeping = false
             isDisplaySleeping = false
         }
