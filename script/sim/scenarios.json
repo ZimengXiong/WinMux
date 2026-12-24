@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "name": "open two windows and close the focused one",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}, "workspaces": {"start": [1, 2]}},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1]}},
+        {"op": "close", "window": 1},
+        {"op": "expect", "focus": {"window": null, "workspace": "start"}, "workspaces": {"start": []}}
+      ]
+    },
+    {
+      "name": "closing the focused window returns to the previous window of another app",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "open", "window": 3, "app": 3},
+        {"op": "focus_window", "window": 1},
+        {"op": "focus_window", "window": 3},
+        {"op": "close", "window": 3},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1, 2]}}
+      ]
+    },
+    {
+      "name": "closing an unfocused window keeps focus",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "open", "window": 3, "app": 1},
+        {"op": "focus_window", "window": 2},
+        {"op": "close", "window": 3},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}},
+        {"op": "close", "window": 1},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}, "workspaces": {"start": [2]}}
+      ]
+    },
+    {
+      "name": "short lived floating window opens and closes behind the focused window",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "open", "window": 3, "app": 2, "kind": "floating", "focused": false},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}},
+        {"op": "focus_window", "window": 1},
+        {"op": "close", "window": 3},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1, 2]}}
+      ]
+    },
+    {
+      "name": "a focused dialog closes back to the window under it",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "focus_window", "window": 1},
+        {"op": "open", "window": 3, "app": 1, "kind": "floating"},
+        {"op": "expect", "focus": {"window": 3, "workspace": "start"}},
+        {"op": "close", "window": 3},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}}
+      ]
+    },
+    {
+      "name": "a popup never takes focus or a workspace slot",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 1, "kind": "popup"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1]}},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}}
+      ]
+    },
+    {
+      "name": "closing the last window of an app shown on another workspace stays put",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "open", "window": 3, "app": 2},
+        {"op": "focus_window", "window": 2},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 3, "workspace": "2"}, "workspaces": {"start": [1], "2": [3]}}
+      ]
+    },
+    {
+      "name": "minimize and restore",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "native", "window": 2, "state": "minimized"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "minimized": [2], "workspaces": {"start": [1]}},
+        {"op": "native", "window": 2, "state": "normal"},
+        {"op": "expect", "minimized": [], "workspaces": {"start": [1, 2]}}
+      ]
+    },
+    {
+      "name": "a minimized window restores onto the focused workspace",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "native", "window": 2, "state": "minimized"},
+        {"op": "focus_workspace", "workspace": "mail"},
+        {"op": "native", "window": 2, "state": "normal"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "mail"}, "minimized": [], "workspaces": {"start": [1], "mail": [2]}}
+      ]
+    },
+    {
+      "name": "minimizing the only window keeps its workspace focused",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "native", "window": 1, "state": "minimized"},
+        {"op": "expect", "focus": {"window": null, "workspace": "start"}, "minimized": [1], "workspaces": {"start": []}, "visible": {"0,0": "start"}}
+      ]
+    },
+    {
+      "name": "closing a minimized window keeps focus",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "native", "window": 1, "state": "minimized"},
+        {"op": "close", "window": 1},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}, "minimized": []}
+      ]
+    },
+    {
+      "name": "native fullscreen round trip",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "native", "window": 2, "state": "fullscreen"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1, 2]}},
+        {"op": "native", "window": 2, "state": "normal"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}, "workspaces": {"start": [1, 2]}}
+      ]
+    },
+    {
+      "name": "closing a fullscreen window falls back to a tiled one",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "native", "window": 2, "state": "fullscreen"},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1]}}
+      ]
+    },
+    {
+      "name": "a workspace with only a fullscreen window survives leaving it",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "native", "window": 1, "state": "fullscreen"},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "expect", "focus": {"window": null, "workspace": "2"}, "workspaces": {"start": [1], "2": []}},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "native", "window": 1, "state": "normal"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["2"]}
+      ]
+    },
+    {
+      "name": "switching workspaces and back restores the last focused window",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "focus_window", "window": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 3, "app": 3},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "expect", "focus": {"window": 3, "workspace": "2"}, "workspaces": {"start": [1, 2], "2": [3]}}
+      ]
+    },
+    {
+      "name": "leaving an empty workspace prunes it",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "blank"},
+        {"op": "expect", "focus": {"window": null, "workspace": "1"}, "visible": {"0,0": "1"}},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["1"], "visible": {"0,0": "start"}}
+      ]
+    },
+    {
+      "name": "a persistent workspace survives being empty and hidden",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "config", "persistent": ["mail"]},
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "mail"},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"mail": []}},
+        {"op": "config", "persistent": []},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["mail"]}
+      ]
+    },
+    {
+      "name": "rename keeps the label until the workspace is gone",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "rename", "workspace": "2", "label": "Code"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "2"}, "labels": {"2": "Code"}},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "expect", "labels": {"2": "Code"}},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["2"], "labels": {}}
+      ]
+    },
+    {
+      "name": "deleting a workspace moves its windows and keeps the monitor covered",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "open", "window": 3, "app": 3, "kind": "floating"},
+        {"op": "delete_workspace", "workspace": "2"},
+        {"op": "expect", "gone": ["2"], "workspaces": {"start": [1, 2, 3]}, "visible": {"0,0": "start"}}
+      ]
+    },
+    {
+      "name": "deleting a hidden workspace keeps focus",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "delete_workspace", "workspace": "start"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "2"}, "gone": ["start"], "workspaces": {"2": [1, 2]}}
+      ]
+    },
+    {
+      "name": "moving a window away leaves focus on its old workspace",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "move_window", "window": 2, "workspace": "web"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1], "web": [2]}},
+        {"op": "focus_workspace", "workspace": "web"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "web"}}
+      ]
+    },
+    {
+      "name": "a new window returns to the empty workspace it was requested from",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "activate"},
+        {"op": "activate", "window": 1},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"2": []}},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "expect", "focus": {"window": 2, "workspace": "2"}, "workspaces": {"start": [1], "2": [2]}}
+      ]
+    },
+    {
+      "name": "the return slot expires",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "activate"},
+        {"op": "activate", "window": 1},
+        {"op": "idle"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["2"]},
+        {"op": "open", "window": 2, "app": 1},
+        {"op": "expect", "focus": {"window": 2, "workspace": "start"}, "workspaces": {"start": [1, 2]}}
+      ]
+    },
+    {
+      "name": "projects switch and delete",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "new_project"},
+        {"op": "switch_project", "project": "project-1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "projects": {"start": "default", "1": "project-1"}},
+        {"op": "switch_project", "project": "default"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}},
+        {"op": "delete_project", "project": "project-1"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["1"], "workspaces": {"start": [1, 2]}, "visible": {"0,0": "start"}}
+      ]
+    },
+    {
+      "name": "deleting the focused project moves focus to the fallback",
+      "requires": ["visible-focus"],
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "new_project"},
+        {"op": "switch_project", "project": "project-1"},
+        {"op": "delete_project", "project": "project-1"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "gone": ["1"], "visible": {"0,0": "start"}}
+      ]
+    },
+    {
+      "name": "unplugging the unfocused display keeps focus",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}]},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "visible": {"0,0": "start"}, "workspaces": {"start": [1], "1": [2]}}
+      ]
+    },
+    {
+      "name": "replugging a display brings a workspace back without moving focus",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}]},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}, {"x": 1920}]},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}}
+      ]
+    },
+    {
+      "name": "swapping the main display keeps both workspaces where they are",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "displays", "monitors": [{"x": 0}, {"x": 1920, "main": true}]},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"0,0": "start", "1920,0": "1"}}
+      ]
+    },
+    {
+      "name": "moving the second display to the other side keeps its workspace",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}, {"x": -1920}]},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"-1920,0": "1", "0,0": "start"}}
+      ]
+    },
+    {
+      "name": "moving a workspace to another display covers the source",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "move_workspace", "workspace": "start", "to": [1920, 0]},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "visible": {"0,0": "2", "1920,0": "start"}}
+      ]
+    },
+    {
+      "name": "sleep drops a display and wake brings it back",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "sleep", "settle": false},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}], "settle": false},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}, {"x": 1920}], "settle": false},
+        {"op": "wake"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "visible": {"0,0": "start", "1920,0": "1"}}
+      ]
+    },
+    {
+      "name": "a hotkey right after wake still settles the wake",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "2"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "sleep", "settle": false},
+        {"op": "wake", "settle": false},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1], "2": [2]}}
+      ]
+    },
+    {
+      "name": "a stale native observation is discarded",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "observe", "window": 2, "settle": false},
+        {"op": "native", "window": 2, "state": "minimized", "settle": false},
+        {"op": "observed", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "minimized": [2]}
+      ]
+    },
+    {
+      "name": "an observation that times out changes nothing",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "observe", "window": 1, "settle": false},
+        {"op": "observed", "window": 1, "timeout": true},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}, "workspaces": {"start": [1]}}
+      ]
+    },
+    {
+      "name": "closing a window with an observation in flight",
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "observe", "window": 2, "settle": false},
+        {"op": "close", "window": 2},
+        {"op": "expect", "focus": {"window": 1, "workspace": "start"}}
+      ]
+    },
+    {
+      "name": "assigning a hidden workspace to a display shows it there",
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "web"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "focus_workspace", "workspace": "start"},
+        {"op": "config", "force": {"web": ["secondary"]}},
+        {"op": "focus_workspace", "workspace": "web"},
+        {"op": "expect", "focus": {"window": 2, "workspace": "web"}, "visible": {"0,0": "start", "1920,0": "web"}}
+      ]
+    },
+    {
+      "name": "config reload swaps two forced workspaces",
+      "requires": ["forced-repair"],
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "config", "force": {"start": ["secondary"], "1": ["main"]}},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"0,0": "1", "1920,0": "start"}}
+      ]
+    },
+    {
+      "name": "config reload swaps forced assignments that were already applied",
+      "requires": ["forced-repair"],
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "config", "force": {"start": ["main"], "1": ["secondary"]}},
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "config", "force": {"start": ["secondary"], "1": ["main"]}},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"0,0": "1", "1920,0": "start"}}
+      ]
+    },
+    {
+      "name": "forced displays follow a display that moves to the other side",
+      "requires": ["forced-repair"],
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "config", "force": {"start": ["main"], "1": ["secondary"]}},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}, {"x": -1920}]},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"-1920,0": "1", "0,0": "start"}}
+      ]
+    },
+    {
+      "name": "forced displays follow a main display swap",
+      "requires": ["forced-repair"],
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "config", "force": {"start": ["main"], "1": ["secondary"]}},
+        {"op": "displays", "monitors": [{"x": 0}, {"x": 1920, "main": true}]},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"0,0": "1", "1920,0": "start"}}
+      ]
+    },
+    {
+      "name": "unplugging the focused display brings its workspace along",
+      "requires": ["visible-focus"],
+      "monitors": [{"x": 0, "main": true}, {"x": 1920}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "focus_workspace", "workspace": "1"},
+        {"op": "open", "window": 2, "app": 2},
+        {"op": "displays", "monitors": [{"x": 0, "main": true}]},
+        {"op": "expect", "focus": {"window": 2, "workspace": "1"}, "visible": {"0,0": "1"}, "workspaces": {"start": [1], "1": [2]}}
+      ]
+    },
+    {
+      "name": "a native query that times out keeps a fullscreen window fullscreen",
+      "requires": ["ax-timeout"],
+      "monitors": [{"x": 0, "main": true}],
+      "steps": [
+        {"op": "open", "window": 1, "app": 1},
+        {"op": "native", "window": 1, "state": "fullscreen", "stalled": [1]},
+        {"op": "expect", "workspaces": {"start": [1]}},
+        {"op": "idle"},
+        {"op": "expect", "focus": {"window": null, "workspace": "start"}, "workspaces": {"start": [1]}}
+      ]
+    }
+  ]
+}
